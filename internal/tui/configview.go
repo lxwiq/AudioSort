@@ -6,8 +6,8 @@ import (
 
 	"audiosort/internal/config"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // fieldSpec is the single declarative description of an editable config field.
@@ -214,7 +214,7 @@ func (m ConfigModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "esc":
 			return m, func() tea.Msg { return backToMenuMsg{} }
@@ -282,7 +282,7 @@ func (m ConfigModel) View() string {
 			lipgloss.Center, lipgloss.Center,
 			m.modal.View(),
 			lipgloss.WithWhitespaceChars(" "),
-			lipgloss.WithWhitespaceForeground(lipgloss.Color("#1a1a1a")),
+			lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Foreground(lipgloss.Color("#1a1a1a"))),
 		)
 	}
 
@@ -328,7 +328,7 @@ func (m ConfigModel) renderConfigList() string {
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return BoxStyle.Width(m.width - 6).Render(content)
+	return BoxStyle.Width(m.width - 4).Render(content)
 }
 
 func (m *ConfigModel) openModal() tea.Cmd {

@@ -5,8 +5,8 @@ import (
 	"audiosort/internal/config"
 	"audiosort/internal/version"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // AppView represents the current view in the application
@@ -75,7 +75,7 @@ func (m MenuModel) SetSize(width, height int) subView {
 // Update handles menu input
 func (m MenuModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q":
 			return m, func() tea.Msg { return quitMsg{} }
@@ -90,7 +90,7 @@ func (m MenuModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 				m.cursor++
 			}
 
-		case "enter", " ":
+		case "enter", "space":
 			action := m.items[m.cursor].title
 			return m, func() tea.Msg { return menuActionMsg{action: action} }
 
@@ -223,7 +223,7 @@ func (m MainAppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		// ctrl+c always quits, regardless of the focused view.
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
@@ -295,12 +295,12 @@ func (m MainAppModel) handleMenuAction(action string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View renders the current view
-func (m MainAppModel) View() string {
+// View renders the current view as a full-screen (alt screen) tea.View.
+func (m MainAppModel) View() tea.View {
 	if m.view == ViewMenu || m.active == nil {
-		return m.menu.View()
+		return newView(m.menu.View())
 	}
-	return m.active.View()
+	return newView(m.active.View())
 }
 
 // Message types

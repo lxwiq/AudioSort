@@ -3,10 +3,13 @@ package tui
 import (
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
-// Theme colors - consistent across the app
+// Theme colors - consistent across the app. These are fixed hex values (the
+// theme never used v1's AdaptiveColor), so they render identically on dark and
+// light backgrounds; Bubble Tea v2 downsamples them to the terminal's color
+// profile at output time, as lipgloss v1's renderer did at Render time.
 var (
 	// Primary colors
 	ColorPrimary   = lipgloss.Color("#7C3AED") // Purple
@@ -94,7 +97,9 @@ var (
 				Bold(true).
 				PaddingLeft(2)
 
-	// Box/Card style
+	// Box/Card style. Note: in lipgloss v2 Style.Width includes the border
+	// (v1 drew it outside), so a box filling AppStyle's content area is
+	// rendered with Width(m.width - 4).
 	BoxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(ColorBorder).

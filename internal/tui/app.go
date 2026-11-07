@@ -10,15 +10,17 @@ import (
 	"audiosort/internal/core"
 	"audiosort/pkg/models"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // subView is the common contract implemented by every screen. It mirrors the
 // Elm-style tea.Model but Update returns a subView (so the root can hold the
 // active screen without per-type assertions) and SetSize lets the root push
-// the authoritative terminal dimensions down at creation time.
+// the authoritative terminal dimensions down at creation time. View returns
+// the rendered content only; the root model wraps it in a tea.View (see
+// newView), which is where terminal features such as the alt screen live.
 type subView interface {
 	Init() tea.Cmd
 	Update(tea.Msg) (subView, tea.Cmd)
@@ -45,7 +47,7 @@ func (s standaloneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		s.sub = s.sub.SetSize(msg.Width, msg.Height)
 		return s, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return s, tea.Quit
 		}
@@ -58,7 +60,7 @@ func (s standaloneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return s, cmd
 }
 
-func (s standaloneModel) View() string { return s.sub.View() }
+func (s standaloneModel) View() tea.View { return newView(s.sub.View()) }
 
 // state represents the current state of the scan view
 type state int
@@ -154,7 +156,7 @@ func (m ScanModel) SetSize(width, height int) subView {
 // Update handles messages and updates the model
 func (m ScanModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKeyPress(msg)
 
 	case spinner.TickMsg:
@@ -201,7 +203,7 @@ func (m ScanModel) View() string {
 }
 
 // handleKeyPress processes keyboard input based on current state
-func (m ScanModel) handleKeyPress(msg tea.KeyMsg) (subView, tea.Cmd) {
+func (m ScanModel) handleKeyPress(msg tea.KeyPressMsg) (subView, tea.Cmd) {
 	// Global keys
 	switch msg.String() {
 	case "q", "esc":
@@ -225,7 +227,7 @@ func (m ScanModel) handleKeyPress(msg tea.KeyMsg) (subView, tea.Cmd) {
 }
 
 // handleReadyKeys processes keys in the ready state
-func (m ScanModel) handleReadyKeys(msg tea.KeyMsg) (subView, tea.Cmd) {
+func (m ScanModel) handleReadyKeys(msg tea.KeyPressMsg) (subView, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.cursor > 0 {
@@ -235,7 +237,7 @@ func (m ScanModel) handleReadyKeys(msg tea.KeyMsg) (subView, tea.Cmd) {
 		if m.cursor < len(m.books)-1 {
 			m.cursor++
 		}
-	case " ":
+	case "space":
 		m.selected[m.cursor] = !m.selected[m.cursor]
 	case "a":
 		allSelected := len(m.selected) == len(m.books)
@@ -503,7 +505,7 @@ func (m ScanModel) viewDone() string {
 		summaryLines = append(summaryLines, DimStyle.Render(fmt.Sprintf("Total: %d in %s", m.summary.Total, m.summary.Duration.Round(1e9).String())))
 
 		content := lipgloss.JoinVertical(lipgloss.Left, summaryLines...)
-		sections = append(sections, BoxStyle.Width(m.width-6).Render(content))
+		sections = append(sections, BoxStyle.Width(m.width-4).Render(content))
 
 		// Show error details if any
 		if len(m.summary.Failures) > 0 {
@@ -567,7 +569,7 @@ func (m ScanModel) viewHelp() string {
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	sections = append(sections, BoxStyle.Width(m.width-6).Render(content))
+	sections = append(sections, BoxStyle.Width(m.width-4).Render(content))
 
 	sections = append(sections, "")
 	sections = append(sections, Footer("?", "close help"))
