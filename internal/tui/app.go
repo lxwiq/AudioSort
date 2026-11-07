@@ -32,7 +32,8 @@ type subView interface {
 // a CLI sub-command. There is no menu in that mode, so backToMenuMsg and
 // quitMsg both become tea.Quit.
 type standaloneModel struct {
-	sub subView
+	sub    subView
+	height int // terminal height from the last WindowSizeMsg (0 until known)
 }
 
 // newStandaloneProgram builds a program that runs a single sub-view directly.
@@ -45,6 +46,7 @@ func (s standaloneModel) Init() tea.Cmd { return s.sub.Init() }
 func (s standaloneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		s.height = msg.Height
 		s.sub = s.sub.SetSize(msg.Width, msg.Height)
 		return s, nil
 	case tea.KeyPressMsg:
@@ -60,7 +62,7 @@ func (s standaloneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return s, cmd
 }
 
-func (s standaloneModel) View() tea.View { return newView(s.sub.View()) }
+func (s standaloneModel) View() tea.View { return newView(s.sub.View(), s.height) }
 
 // state represents the current state of the scan view
 type state int

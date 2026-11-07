@@ -298,9 +298,9 @@ func (m MainAppModel) handleMenuAction(action string) (tea.Model, tea.Cmd) {
 // View renders the current view as a full-screen (alt screen) tea.View.
 func (m MainAppModel) View() tea.View {
 	if m.view == ViewMenu || m.active == nil {
-		return newView(m.menu.View())
+		return newView(m.menu.View(), m.height)
 	}
-	return newView(m.active.View())
+	return newView(m.active.View(), m.height)
 }
 
 // Message types

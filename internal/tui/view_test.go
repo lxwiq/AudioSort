@@ -62,6 +62,46 @@ func TestWindowResizeReachesMenuAndStandalone(t *testing.T) {
 	}
 }
 
+// Bubble Tea v1's renderer kept the last lines of a frame taller than the
+// terminal; the v2 alt-screen renderer clips the bottom instead. The root
+// models restore the v1 behaviour so footers and confirm buttons stay visible.
+func TestRootViewsKeepTheBottomOfTallFrames(t *testing.T) {
+	// The cache-clear confirmation is taller than an 80x24 terminal.
+	confirm := func() subView {
+		c := NewCacheModel(nil, t.TempDir()+"/cache.db").SetSize(80, 24).(CacheModel)
+		c.confirmClear = true
+		return c
+	}
+	if h := lipgloss.Height(confirm().View()); h <= 24 {
+		t.Fatalf("the confirm view should be taller than 24 lines for this test, got %d", h)
+	}
+
+	m := NewMainAppModel(config.DefaultConfig())
+	m.view, m.active = ViewCache, confirm()
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	s := standaloneModel{sub: confirm()}
+	nextS, _ := s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+
+	for name, v := range map[string]tea.View{"main app": next.View(), "standalone": nextS.View()} {
+		if h := lipgloss.Height(v.Content); h != 24 {
+			t.Errorf("%s: frame should be cut to the 24-line terminal, got %d lines", name, h)
+		}
+		// "Yes" is the confirm button, "cancel" the last footer hint.
+		if !strings.Contains(v.Content, "Yes") || !strings.Contains(v.Content, "cancel") {
+			t.Errorf("%s: the confirm buttons and the footer must stay on screen", name)
+		}
+	}
+
+	if got := keepLastLines("a\nb\nc", 2); got != "b\nc" {
+		t.Errorf("keepLastLines should drop lines from the top, got %q", got)
+	}
+	for _, h := range []int{0, 3, 5} {
+		if got := keepLastLines("a\nb\nc", h); got != "a\nb\nc" {
+			t.Errorf("keepLastLines(height=%d) should leave a fitting frame unchanged, got %q", h, got)
+		}
+	}
+}
+
 // boxWidths returns the display width of every rounded box's top border
 // (from ╭ to ╮ inclusive) in a rendered view. It fails if a top border was
 // wrapped onto two lines, which happens when a box overflows its frame.
