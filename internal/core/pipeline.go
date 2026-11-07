@@ -327,35 +327,43 @@ func inferQuery(book *models.Audiobook) string {
 	return cleanQuery(filepath.Base(book.Path))
 }
 
+// Regular expressions used by cleanQuery, compiled once instead of on every
+// book.
+var (
+	// Content in brackets and parentheses (quality info, etc.):
+	// [anything] or (anything)
+	bracketRegex = regexp.MustCompile(`[\[\(][^\]\)]*[\]\)]`)
+
+	// Common audio format/quality terms
+	noiseRegexes = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\bmp3\b`),
+		regexp.MustCompile(`(?i)\bm4a\b`),
+		regexp.MustCompile(`(?i)\bm4b\b`),
+		regexp.MustCompile(`(?i)\bflac\b`),
+		regexp.MustCompile(`(?i)\bogg\b`),
+		regexp.MustCompile(`(?i)\bwma\b`),
+		regexp.MustCompile(`(?i)\d+\s*kbps?\b`),
+		regexp.MustCompile(`(?i)\d+\s*kb/s\b`),
+		regexp.MustCompile(`(?i)\d+k\b`),
+	}
+
+	spaceRegex = regexp.MustCompile(`\s+`)
+)
+
 // cleanQuery removes noise from folder names to create better search queries
 func cleanQuery(query string) string {
 	// Remove content in brackets and parentheses (quality info, etc.)
-	// Pattern: [anything] or (anything)
-	bracketRegex := regexp.MustCompile(`[\[\(][^\]\)]*[\]\)]`)
 	query = bracketRegex.ReplaceAllString(query, "")
 
 	// Replace underscores with spaces
 	query = strings.ReplaceAll(query, "_", " ")
 
 	// Remove common audio format/quality terms
-	noisePatterns := []string{
-		`(?i)\bmp3\b`,
-		`(?i)\bm4a\b`,
-		`(?i)\bm4b\b`,
-		`(?i)\bflac\b`,
-		`(?i)\bogg\b`,
-		`(?i)\bwma\b`,
-		`(?i)\d+\s*kbps?\b`,
-		`(?i)\d+\s*kb/s\b`,
-		`(?i)\d+k\b`,
-	}
-	for _, pattern := range noisePatterns {
-		re := regexp.MustCompile(pattern)
+	for _, re := range noiseRegexes {
 		query = re.ReplaceAllString(query, "")
 	}
 
 	// Clean up multiple spaces and trim
-	spaceRegex := regexp.MustCompile(`\s+`)
 	query = spaceRegex.ReplaceAllString(query, " ")
 	query = strings.TrimSpace(query)
 
