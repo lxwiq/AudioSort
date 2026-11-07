@@ -162,7 +162,7 @@ to the defaults (not saved until you press `s`), `q` or `Esc` to go back.
 | `copy_mode` | Copy files instead of moving them | `false` |
 | `parallel_workers` | Number of parallel workers (1-32) | `4` |
 | `skip_existing` | Skip books whose destination folder already exists, and keep sidecar files already in a book folder (such as your own `cover.jpg` or `metadata.opf`) instead of replacing them | `true` |
-| `preferred_language` | Preferred metadata language as a language code (`en`, `fr`, `en-GB`...); also selects the Audible marketplace (`fr` → audible.fr, `de` → audible.de, `en-GB` → audible.co.uk...) | `fr` |
+| `preferred_language` | Preferred metadata language as a language code (`en`, `fr`, `en-GB`...); also selects the Audible marketplace (`fr` → audible.fr, `de` → audible.de, `en-GB` → audible.co.uk...; `en_GB` and `fr-CA`-style tags work too, a region without a marketplace of its own using its language's) | `fr` |
 
 Example configuration:
 

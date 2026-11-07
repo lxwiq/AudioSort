@@ -107,6 +107,43 @@ func TestAudibleRegionFromLanguage(t *testing.T) {
 	}
 }
 
+// Config validation accepts "fr_FR" as well as "fr-FR" in any case, so the
+// marketplace mapping must too; a region-qualified tag falls back to its
+// language's marketplace unless the region has its own (en-GB, en-AU).
+func TestAudibleRegionNormalizesTags(t *testing.T) {
+	tests := []struct {
+		lang, want string
+	}{
+		{"fr", "fr"},
+		{"FR", "fr"},
+		{" fr ", "fr"},
+		{"fr-FR", "fr"},
+		{"fr_FR", "fr"},
+		{"FR_fr", "fr"},
+		{"fr_CA", "fr"},
+		{"French", "fr"},
+		{"de_DE", "de"},
+		{"de-AT", "de"},
+		{"es_ES", "es"},
+		{"it_IT", "it"},
+		{"ja_JP", "co.jp"},
+		{"JP", "co.jp"},
+		{"en_GB", "co.uk"},
+		{"EN-gb", "co.uk"},
+		{"uk", "co.uk"},
+		{"en_AU", "com.au"},
+		{"en", "com"},
+		{"en_US", "com"},
+		{"pt_BR", "com"},
+		{"", "com"},
+	}
+	for _, tt := range tests {
+		if got := audibleRegion(tt.lang); got != tt.want {
+			t.Errorf("audibleRegion(%q) = %q, want %q", tt.lang, got, tt.want)
+		}
+	}
+}
+
 func TestBuildWritersFromOutputs(t *testing.T) {
 	if w := buildWriters(nil, "/dest", true); w != nil {
 		t.Fatalf("no outputs should yield no writers, got %d", len(w))

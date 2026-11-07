@@ -47,12 +47,30 @@ func buildSources(names []string, client *http.Client, region string) []metadata
 	return sources
 }
 
+// normalizeLanguageTag trims and lower-cases a preferred_language value and
+// spells its separator "-": config validation accepts "fr_FR" as well as
+// "fr-FR", so both (in any case) must mean the same thing.
+func normalizeLanguageTag(lang string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(lang)), "_", "-")
+}
+
 // audibleRegion maps a preferred-language hint to the matching Audible TLD.
+// Regions with a marketplace of their own (en-GB, en-AU) are matched first;
+// any other tag uses its language's marketplace ("de-AT" -> "de").
 func audibleRegion(lang string) string {
-	switch strings.ToLower(strings.TrimSpace(lang)) {
-	case "fr", "fr-fr", "french":
+	tag := normalizeLanguageTag(lang)
+	switch tag {
+	case "en-gb", "uk":
+		return "co.uk"
+	case "en-au":
+		return "com.au"
+	}
+
+	primary, _, _ := strings.Cut(tag, "-")
+	switch primary {
+	case "fr", "french":
 		return "fr"
-	case "de", "de-de", "german":
+	case "de", "german":
 		return "de"
 	case "es", "spanish":
 		return "es"
@@ -60,10 +78,6 @@ func audibleRegion(lang string) string {
 		return "it"
 	case "ja", "jp", "japanese":
 		return "co.jp"
-	case "en-gb", "uk":
-		return "co.uk"
-	case "en-au":
-		return "com.au"
 	default:
 		return "com"
 	}
