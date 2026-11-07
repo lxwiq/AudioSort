@@ -346,6 +346,28 @@ func TestWriteAtomic_FailureLeavesOriginalUntouched(t *testing.T) {
 	noTempFiles(t, dir)
 }
 
+func TestWriters_ChmodRefusedStillWritesFile(t *testing.T) {
+	// FAT/exFAT mounts on Linux return EPERM for chmod; sidecars must still
+	// be written there.
+	orig := chmodFile
+	chmodFile = func(*os.File, os.FileMode) error { return os.ErrPermission }
+	t.Cleanup(func() { chmodFile = orig })
+
+	base := t.TempDir()
+	book := &models.Audiobook{Metadata: &models.BookMetadata{Title: "On FAT"}}
+	for name, w := range map[string]Writer{"opf": NewOPFWriter(base), "json": NewJSONWriter(base)} {
+		if err := w.Write(context.Background(), book, "Book"); err != nil {
+			t.Errorf("%s Write() error = %v, want success when chmod is refused", name, err)
+		}
+	}
+	for _, f := range []string{OPFFileName, JSONFileName} {
+		if data, err := os.ReadFile(filepath.Join(base, "Book", f)); err != nil || !bytes.Contains(data, []byte("On FAT")) {
+			t.Errorf("%s not written: %v", f, err)
+		}
+	}
+	noTempFiles(t, filepath.Join(base, "Book"))
+}
+
 // --- JSON ---
 
 func TestJSONWriter_StableDocumentedFormat(t *testing.T) {

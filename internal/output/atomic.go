@@ -14,6 +14,10 @@ import (
 // different user, so they are world-readable but only owner-writable.
 const sidecarPerm fs.FileMode = 0o644
 
+// chmodFile sets the mode of a temporary file; a variable so tests can
+// simulate filesystems that refuse chmod.
+var chmodFile = (*os.File).Chmod
+
 // targetDir joins basePath and destPath, refuses destinations that would land
 // outside basePath (e.g. "../x"), and creates the directory if needed.
 func targetDir(basePath, destPath string) (string, error) {
@@ -68,9 +72,10 @@ func writeAtomic(path string, perm fs.FileMode, fill func(io.Writer) error) (err
 		return err
 	}
 	// CreateTemp uses 0600; widen to the requested mode before publishing.
-	if err = tmp.Chmod(perm); err != nil {
-		return err
-	}
+	// Best effort: filesystems without Unix permissions (FAT/exFAT SD cards
+	// and USB drives on Linux) reject chmod with EPERM, and the file must
+	// still be written there, with whatever mode the mount gives it.
+	_ = chmodFile(tmp, perm)
 	if err = tmp.Sync(); err != nil {
 		return err
 	}
