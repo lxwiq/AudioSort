@@ -62,6 +62,8 @@ func (m PathInputModel) SetSize(width, height int) subView {
 
 // Update handles input
 func (m PathInputModel) Update(msg tea.Msg) (subView, tea.Cmd) {
+	before := m.input.Value()
+
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
@@ -91,14 +93,24 @@ func (m PathInputModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 		case "tab":
 			// Simple tab completion - find matching directories
 			m.autocomplete()
-			return m, nil
+			return m.clearErrIfEdited(before), nil
 		}
 	}
 
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	m.err = nil // Clear error on input change
-	return m, cmd
+	return m.clearErrIfEdited(before), cmd
+}
+
+// clearErrIfEdited drops the validation error once the user has changed the
+// path. Every other message (cursor blinks, terminal replies, cursor moves)
+// must leave it on screen: clearing it unconditionally erased it within one
+// blink, before it could be read.
+func (m PathInputModel) clearErrIfEdited(before string) PathInputModel {
+	if m.input.Value() != before {
+		m.err = nil
+	}
+	return m
 }
 
 // View renders the path input

@@ -7,6 +7,7 @@ import (
 
 	"audiosort/internal/config"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -70,6 +71,45 @@ func TestPathInputEnterConfirmsOnlyDirectories(t *testing.T) {
 		if cmd != nil || sv.(PathInputModel).err == nil {
 			t.Fatalf("enter on %q should show an error instead of confirming", p)
 		}
+	}
+}
+
+// unrelatedMsg stands in for any non-input message (window focus, terminal
+// replies, ...) that reaches the path input.
+type unrelatedMsg struct{}
+
+// The validation error must survive messages that do not edit the path. It
+// used to be cleared on every message, so the first cursor blink (~0.5s, or
+// any terminal reply) erased it before the user could read it.
+func TestPathInputErrorStaysUntilPathIsEdited(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "audiobooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "aud")
+
+	sv, _ := NewPathInputModel("Scan", "", missing).Update(key("enter"))
+	if sv.(PathInputModel).err == nil {
+		t.Fatal("enter on a missing path should show an error")
+	}
+
+	for _, msg := range []tea.Msg{textinput.Blink(), unrelatedMsg{}, key("left"), key("right")} {
+		sv, _ = sv.Update(msg)
+		if sv.(PathInputModel).err == nil {
+			t.Fatalf("%T must not clear the error: the path did not change", msg)
+		}
+	}
+
+	// Editing the path clears it: typing...
+	edited, _ := sv.Update(key("x"))
+	if edited.(PathInputModel).err != nil {
+		t.Fatal("typing should clear the error")
+	}
+	// ...or a tab completion that changes the value.
+	completed, _ := sv.Update(key("tab"))
+	pm := completed.(PathInputModel)
+	if pm.input.Value() != filepath.Join(root, "audiobooks")+string(filepath.Separator) || pm.err != nil {
+		t.Fatalf("tab completion should edit the path and clear the error, got %q err=%v", pm.input.Value(), pm.err)
 	}
 }
 
