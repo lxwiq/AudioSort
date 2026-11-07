@@ -30,9 +30,9 @@ func (b *BookInfo) Name() string {
 	return "bookinfo"
 }
 
-// Priority returns the source priority (1 = highest)
+// Priority returns the source priority (lower is higher; see MetadataSource)
 func (b *BookInfo) Priority() int {
-	return 2 // Higher priority than Google Books for audiobook metadata
+	return 2
 }
 
 // Supports checks if the source supports the given language
