@@ -617,3 +617,66 @@ func TestIsCrossDevice(t *testing.T) {
 		t.Error("a plain error is not a cross-device error")
 	}
 }
+
+func TestOrganizer_DuplicateIsNotTrustedWhileAnotherBookMayRollBack(t *testing.T) {
+	// Two copies of the same book resolve to one destination: 01.mp3 is
+	// identical, 02.mp3 differs. Book B must not count A's freshly placed
+	// 01.mp3 as "already there" and delete its own source while A can still
+	// fail and roll that file back.
+	src, dest := t.TempDir(), t.TempDir()
+	filesA := map[string]string{"01.mp3": "same chapter", "02.mp3": "edition A"}
+	filesB := map[string]string{"01.mp3": "same chapter", "02.mp3": "edition B"}
+	bookA := makeBook(t, filepath.Join(src, "A"), filesA, "Title")
+	bookB := makeBook(t, filepath.Join(src, "B"), filesB, "Title")
+
+	o := NewOrganizer(dest, false, false, PatternAuthorTitle)
+	srcA02 := filepath.Join(src, "A", "02.mp3")
+	bDone := make(chan models.Result, 1)
+	var once sync.Once
+	link := o.link
+	o.link = func(oldpath, newpath string) error {
+		if oldpath == srcA02 {
+			// A has placed 01.mp3 and is about to place 02.mp3: B runs
+			// now, in another worker. Give it time to finish if it can.
+			once.Do(func() {
+				go func() { bDone <- o.Organize(context.Background(), bookB) }()
+				select {
+				case res := <-bDone:
+					bDone <- res
+				case <-time.After(300 * time.Millisecond):
+				}
+			})
+		}
+		return link(oldpath, newpath)
+	}
+
+	resA := o.Organize(context.Background(), bookA)
+	resB := <-bDone
+
+	succeeded := 0
+	for _, tc := range []struct {
+		name  string
+		res   models.Result
+		files map[string]string
+	}{{"A", resA, filesA}, {"B", resB, filesB}} {
+		if tc.res.Error == nil {
+			succeeded++
+		}
+		for name, content := range tc.files {
+			if tc.res.Error == nil {
+				// A book reported as organized is complete at the destination.
+				assertContent(t, filepath.Join(dest, "Author", "Title", name), content)
+				assertMissing(t, filepath.Join(src, tc.name, name))
+			} else {
+				// A book that failed is left exactly where it was.
+				assertContent(t, filepath.Join(src, tc.name, name), content)
+			}
+		}
+	}
+	if succeeded != 1 {
+		t.Errorf("%d books succeeded, want exactly 1 (A: %v, B: %v)", succeeded, resA.Error, resB.Error)
+	}
+	if n := len(o.destLocks.locks); n != 0 {
+		t.Errorf("%d destination locks left behind", n)
+	}
+}

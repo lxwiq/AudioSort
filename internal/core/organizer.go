@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"audiosort/pkg/models"
@@ -35,6 +36,57 @@ type Organizer struct {
 	// simulate failures such as cross-device (EXDEV) renames.
 	rename func(oldpath, newpath string) error
 	link   func(oldpath, newpath string) error
+
+	// destLocks serializes the books that resolve to the same destination
+	// folder. Without it, a book could count a file another worker has just
+	// placed as "already there" (and delete its own source) while that other
+	// book can still fail and roll the file back, leaving the first book
+	// reported as organized but incomplete.
+	destLocks keyedMutex
+}
+
+// keyedMutex is a set of mutexes indexed by string, created on demand and
+// dropped once nobody holds or waits for them. The zero value is ready to use.
+type keyedMutex struct {
+	mu    sync.Mutex
+	locks map[string]*keyedLock
+}
+
+type keyedLock struct {
+	mu   sync.Mutex
+	refs int // holders and waiters, guarded by keyedMutex.mu
+}
+
+// lock acquires the mutex for key and returns the function that releases it.
+func (k *keyedMutex) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = make(map[string]*keyedLock)
+	}
+	l := k.locks[key]
+	if l == nil {
+		l = &keyedLock{}
+		k.locks[key] = l
+	}
+	l.refs++
+	k.mu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		k.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(k.locks, key)
+		}
+		k.mu.Unlock()
+	}
+}
+
+// destLockKey identifies a destination folder for destLocks. Case is folded
+// so that names differing only by case, which are one folder on the default
+// macOS and Windows filesystems, are serialized too (harmless elsewhere).
+func destLockKey(destDir string) string {
+	return strings.ToLower(filepath.Clean(destDir))
 }
 
 // NewOrganizer creates a new organizer with the specified configuration
@@ -103,6 +155,14 @@ func (o *Organizer) Organize(ctx context.Context, book *models.Audiobook) models
 	// Build destination path using pattern
 	relativePath := NewDetector().BuildPath(o.pattern, book.Metadata)
 	destDir := filepath.Join(o.destPath, relativePath)
+
+	// One book at a time per destination folder, from the existence check to
+	// the last additional file.
+	unlock := o.destLocks.lock(destLockKey(destDir))
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return result(err)
+	}
 
 	if o.skipExist {
 		if _, err := os.Stat(destDir); err == nil {
