@@ -175,17 +175,17 @@ type bookInfoWork struct {
 }
 
 type bookInfoBook struct {
-	ForeignID    int64                  `json:"ForeignId"`
-	ASIN         string                 `json:"Asin"`
-	Description  string                 `json:"Description"`
-	ISBN13       string                 `json:"Isbn13"`
-	Title        string                 `json:"Title"`
-	Language     string                 `json:"Language"`
-	Format       string                 `json:"Format"`
-	Publisher    string                 `json:"Publisher"`
-	ImageURL     string                 `json:"ImageUrl"`
-	NumPages     int                    `json:"NumPages"`
-	Contributors []bookInfoContributor  `json:"Contributors"`
+	ForeignID    int64                 `json:"ForeignId"`
+	ASIN         string                `json:"Asin"`
+	Description  string                `json:"Description"`
+	ISBN13       string                `json:"Isbn13"`
+	Title        string                `json:"Title"`
+	Language     string                `json:"Language"`
+	Format       string                `json:"Format"`
+	Publisher    string                `json:"Publisher"`
+	ImageURL     string                `json:"ImageUrl"`
+	NumPages     int                   `json:"NumPages"`
+	Contributors []bookInfoContributor `json:"Contributors"`
 }
 
 type bookInfoContributor struct {
@@ -195,8 +195,8 @@ type bookInfoContributor struct {
 }
 
 type bookInfoSeries struct {
-	ForeignID int64              `json:"ForeignId"`
-	Title     string             `json:"Title"`
+	ForeignID int64                `json:"ForeignId"`
+	Title     string               `json:"Title"`
 	LinkItems []bookInfoSeriesLink `json:"LinkItems"`
 }
 
