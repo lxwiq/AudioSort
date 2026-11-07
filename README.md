@@ -208,7 +208,7 @@ The `outputs` setting selects which files are written into each organized book f
 and `calibre:series` / `calibre:series_index` meta tags.
 
 The cover is saved with the extension matching its real format (detected from the image bytes).
-Downloads time out after 30 seconds, are limited to 10 MiB, and anything that is not a JPEG, PNG,
+Downloads get at most 30 seconds, are limited to 10 MiB, and anything that is not a JPEG, PNG,
 GIF or WebP image is rejected.
 
 `metadata.json` is a single object with these keys, always in this order:
