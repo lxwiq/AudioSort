@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,6 +120,47 @@ func (s *Scanner) Scan(ctx context.Context, root string) (<-chan models.Audioboo
 	}()
 
 	return results, nil
+}
+
+// ScanSorted runs Scan to completion and returns the audiobooks found in path
+// order (see comparePaths). Scan streams them in the order its parallel
+// workers finish, which changes from run to run; a list shown to the user
+// must not. If ctx is cancelled it returns the books found until then.
+func (s *Scanner) ScanSorted(ctx context.Context, root string) ([]models.Audiobook, error) {
+	results, err := s.Scan(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	var books []models.Audiobook
+	for book := range results {
+		books = append(books, book)
+	}
+	sortAudiobooks(books)
+	return books, nil
+}
+
+// sortAudiobooks sorts books by path (see comparePaths).
+func sortAudiobooks(books []models.Audiobook) {
+	slices.SortFunc(books, func(a, b models.Audiobook) int {
+		return comparePaths(a.Path, b.Path)
+	})
+}
+
+// comparePaths orders paths case-insensitively, one path element at a time
+// (a folder's books come right after it: "Saga/Vol 1" sorts before
+// "Saga - Extras"), with the exact paths breaking ties so the order is total
+// and stable.
+func comparePaths(a, b string) int {
+	if c := strings.Compare(pathSortKey(a), pathSortKey(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
+}
+
+// pathSortKey folds case and maps the separator to the lowest byte, so that
+// comparing keys compares paths element by element.
+func pathSortKey(path string) string {
+	return strings.ReplaceAll(strings.ToLower(path), string(filepath.Separator), "\x00")
 }
 
 // scanDirectory walks the directory tree and identifies audiobook folders

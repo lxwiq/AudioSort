@@ -3,10 +3,12 @@ package core
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -369,5 +371,79 @@ func TestIsIgnoredName(t *testing.T) {
 		if got := isIgnoredName(name); got != want {
 			t.Errorf("isIgnoredName(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestSortAudiobooks(t *testing.T) {
+	want := []string{
+		"/lib/alpha",
+		"/lib/Beta",
+		"/lib/beta", // same name but for case: the exact path breaks the tie
+		"/lib/Saga/Vol 1",
+		"/lib/saga/vol 2",
+		"/lib/Saga - Extras", // after the Saga folder's books, not before them
+		"/lib/zeta",
+	}
+	for i := range want {
+		want[i] = filepath.FromSlash(want[i])
+	}
+
+	rng := rand.New(rand.NewPCG(1, 2))
+	for run := 0; run < 20; run++ {
+		books := make([]models.Audiobook, len(want))
+		for i, p := range want {
+			books[i].Path = p
+		}
+		rng.Shuffle(len(books), func(i, j int) { books[i], books[j] = books[j], books[i] })
+
+		sortAudiobooks(books)
+		got := make([]string, len(books))
+		for i, b := range books {
+			got[i] = b.Path
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("sortAudiobooks() order:\n got %q\nwant %q", got, want)
+		}
+	}
+}
+
+// Scan streams books in worker completion order; ScanSorted must return the
+// same, path-ordered list on every run of the same library.
+func TestScanner_ScanSorted_IsDeterministic(t *testing.T) {
+	root := t.TempDir()
+	var rel []string
+	for i := 0; i < 30; i++ {
+		name := fmt.Sprintf("Book %02d", i)
+		if i%2 == 1 {
+			name = strings.ToLower(name) // case must not split the list in two
+		}
+		rel = append(rel, name)
+	}
+	rel = append(rel, filepath.Join("Saga", "Vol 1"), filepath.Join("Saga", "Vol 2"), "Saga - Extras")
+
+	var want []string
+	for _, r := range rel {
+		want = append(want, filepath.Join(root, r))
+	}
+	for i := len(want) - 1; i >= 0; i-- {
+		writeTestFile(t, filepath.Join(want[i], "01.mp3"), "x")
+	}
+
+	for run := 0; run < 5; run++ {
+		books, err := NewScanner(8).ScanSorted(context.Background(), root)
+		if err != nil {
+			t.Fatalf("ScanSorted() error = %v", err)
+		}
+		got := make([]string, len(books))
+		for i, b := range books {
+			got[i] = b.Path
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("run %d: ScanSorted() order:\n got %q\nwant %q", run, got, want)
+		}
+	}
+
+	if _, err := NewScanner(1).ScanSorted(context.Background(), filepath.Join(root, "missing")); err == nil {
+		t.Error("ScanSorted() on a missing root should fail like Scan")
 	}
 }

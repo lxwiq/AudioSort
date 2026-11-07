@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -124,6 +125,7 @@ func (p *Pipeline) ProcessBooks(ctx context.Context, books []models.Audiobook, p
 		}
 	}
 
+	sortSummary(summary)
 	summary.Duration = time.Since(start)
 	if progress != nil {
 		close(progress)
@@ -146,6 +148,7 @@ func (p *Pipeline) Run(ctx context.Context, sourcePath string) (*models.Summary,
 
 	// Phase 4: Collect and summarize results
 	summary := p.collectResults(results)
+	sortSummary(summary)
 	summary.Duration = time.Since(start)
 
 	return summary, nil
@@ -284,6 +287,21 @@ func (p *Pipeline) collectResults(results <-chan models.Result) *models.Summary 
 		tally(summary, result)
 	}
 	return summary
+}
+
+// sortSummary puts the summary's result lists in path order: the workers
+// finish in any order, and the lists are shown to the user.
+func sortSummary(summary *models.Summary) {
+	byPath := func(a, b models.Result) int { return comparePaths(resultPath(a), resultPath(b)) }
+	slices.SortStableFunc(summary.Failures, byPath)
+	slices.SortStableFunc(summary.Warned, byPath)
+}
+
+func resultPath(r models.Result) string {
+	if r.Audiobook == nil {
+		return ""
+	}
+	return r.Audiobook.Path
 }
 
 // tally adds one book's result to the summary.

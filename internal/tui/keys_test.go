@@ -1,12 +1,18 @@
 package tui
 
 import (
+	"context"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"audiosort/internal/config"
+	"audiosort/internal/core"
 	"audiosort/pkg/models"
 
 	tea "charm.land/bubbletea/v2"
@@ -331,5 +337,64 @@ func TestEditModalEscCancels(t *testing.T) {
 	res, ok := msgFromCmd(t, cmd).(EditModalResult)
 	if !ok || res.Confirmed || res.Field != "Language" || m.Visible() {
 		t.Fatalf("esc should close the modal without confirming, got %#v visible=%v", res, m.Visible())
+	}
+}
+
+// The scan list must come out in the same order on every run of the same
+// library (by path, case-insensitively), whatever order the parallel scan
+// finds the books in, so the list and the cursor do not jump around.
+func TestScanCmdListsBooksInPathOrder(t *testing.T) {
+	root := t.TempDir()
+	var want []string
+	for i := 0; i < 24; i++ {
+		name := fmt.Sprintf("Book %02d", i)
+		if i%2 == 1 {
+			name = strings.ToLower(name)
+		}
+		want = append(want, filepath.Join(root, name))
+	}
+	for i := len(want) - 1; i >= 0; i-- {
+		if err := os.MkdirAll(want[i], 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(want[i], "01.mp3"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for run := 0; run < 5; run++ {
+		msg, ok := scanCmd(context.Background(), root, core.NewScanner(8))().(scanCompleteMsg)
+		if !ok || msg.err != nil {
+			t.Fatalf("scanCmd() = %#v", msg)
+		}
+		var got []string
+		for _, b := range msg.books {
+			got = append(got, b.Path)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("run %d: books not in path order:\n got %q\nwant %q", run, got, want)
+		}
+	}
+}
+
+// The selected books are handed to the pipeline in list order, not in the
+// selection map's random iteration order.
+func TestScanSelectedBooksKeepListOrder(t *testing.T) {
+	m := readyScan(t, 20)
+	m.selected[3] = false
+	var want []string
+	for i, b := range m.books {
+		if i != 3 {
+			want = append(want, b.Path)
+		}
+	}
+	for run := 0; run < 5; run++ {
+		var got []string
+		for _, b := range m.selectedBooks() {
+			got = append(got, b.Path)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("selected books not in list order:\n got %q\nwant %q", got, want)
+		}
 	}
 }

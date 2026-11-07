@@ -302,12 +302,13 @@ func (m ScanModel) handleProcessComplete(msg processCompleteMsg) (subView, tea.C
 	return m, nil
 }
 
-// selectedBooks returns the audiobooks the user has selected for processing.
+// selectedBooks returns the audiobooks the user has selected for processing,
+// in list order (not the selection map's random iteration order).
 func (m ScanModel) selectedBooks() []models.Audiobook {
 	var books []models.Audiobook
-	for i, selected := range m.selected {
-		if selected && i >= 0 && i < len(m.books) {
-			books = append(books, m.books[i])
+	for i, book := range m.books {
+		if m.selected[i] {
+			books = append(books, book)
 		}
 	}
 	return books

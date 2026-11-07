@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -247,4 +248,45 @@ func TestPipeline_CancelledRunsLeakNoGoroutines(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Workers finish in any order; the summary must still list the failed and
+// warned books in a stable order (by path) so the done screen does not
+// reshuffle between runs.
+func TestProcessBooks_ReportsResultsInPathOrder(t *testing.T) {
+	var books []models.Audiobook
+	var want []string
+	for i := 0; i < 30; i++ {
+		want = append(want, fmt.Sprintf("/library/book %02d", i))
+	}
+	for i := len(want) - 1; i >= 0; i-- {
+		books = append(books, models.Audiobook{Path: want[i]}) // no metadata: organizing fails
+	}
+	p := NewPipeline(PipelineOptions{DestPath: t.TempDir(), Pattern: PatternAuthorTitle, Workers: 8})
+	summary := p.ProcessBooks(context.Background(), books, nil)
+	if summary.Errors != len(want) {
+		t.Fatalf("summary = %+v, want %d errors", *summary, len(want))
+	}
+	if got := resultPaths(summary.Failures); !slices.Equal(got, want) {
+		t.Errorf("failures are not in path order:\n got %q\nwant %q", got, want)
+	}
+
+	src := t.TempDir()
+	warnedBooks := booksWithMetadata(t, src, 20)
+	slices.Reverse(warnedBooks)
+	p = NewPipeline(PipelineOptions{DestPath: t.TempDir(), Pattern: PatternAuthorTitle, Workers: 8,
+		Writers: []Writer{failingWriter{errors.New("no cover")}}})
+	summary = p.ProcessBooks(context.Background(), warnedBooks, nil)
+	got := resultPaths(summary.Warned)
+	if len(got) != 20 || !slices.IsSorted(got) {
+		t.Errorf("warned books are not in path order: %q", got)
+	}
+}
+
+func resultPaths(results []models.Result) []string {
+	var paths []string
+	for _, r := range results {
+		paths = append(paths, r.Audiobook.Path)
+	}
+	return paths
 }

@@ -10,20 +10,15 @@ import (
 )
 
 // scanCmd performs the initial scan for audiobooks under the given context, so
-// the caller can cancel a long scan when leaving the view.
+// the caller can cancel a long scan when leaving the view. The books come in
+// path order, the same on every run of a library (the parallel scan finds
+// them in a varying order), so the list and the cursor stay put.
 func scanCmd(ctx context.Context, path string, scanner *core.Scanner) tea.Cmd {
 	return func() tea.Msg {
-		audiobookChan, err := scanner.Scan(ctx, path)
+		books, err := scanner.ScanSorted(ctx, path)
 		if err != nil {
 			return scanCompleteMsg{err: err}
 		}
-
-		// Collect all audiobooks from the channel
-		var books []models.Audiobook
-		for book := range audiobookChan {
-			books = append(books, book)
-		}
-
 		return scanCompleteMsg{books: books}
 	}
 }
