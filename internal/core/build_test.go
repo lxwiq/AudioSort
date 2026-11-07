@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -103,6 +104,60 @@ func TestAudibleRegionFromLanguage(t *testing.T) {
 	for lang, want := range cases {
 		if got := audibleRegion(lang); got != want {
 			t.Errorf("audibleRegion(%q) = %q, want %q", lang, got, want)
+		}
+	}
+}
+
+// roundTripFunc adapts a function to http.RoundTripper, to answer HTTP
+// requests without the network.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// BookInfo returns a work with several editions; the one in the configured
+// preferred_language (default "fr") must win, not always the English one.
+func TestMetadataSourcesBookInfoPrefersConfiguredLanguage(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := `[]`
+		switch r.URL.Path {
+		case "/search":
+			body = `[{"bookId": 1, "workId": 42}]`
+		case "/work/42":
+			body = `{"Title": "Dune", "Authors": [{"Name": "Frank Herbert"}], "Books": [
+				{"Language": "eng", "Publisher": "Ace", "Description": "A desert planet."},
+				{"Language": "fre", "Publisher": "Pocket", "Description": "Une planète désertique."}]}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
+	})}
+
+	tests := []struct {
+		lang, wantLanguage, wantPublisher string
+	}{
+		{config.DefaultConfig().PreferredLanguage, "fr", "Pocket"},
+		{"fr", "fr", "Pocket"},
+		{"fr_FR", "fr", "Pocket"},
+		{"French", "fr", "Pocket"},
+		{"en-GB", "en", "Ace"},
+		{"de", "en", "Ace"}, // no German edition: the API's order decides
+	}
+	for _, tt := range tests {
+		cfg := &config.Config{Sources: []string{"bookinfo"}, PreferredLanguage: tt.lang}
+		sources := metadataSources(cfg, client)
+		if len(sources) != 1 {
+			t.Fatalf("expected 1 source, got %d", len(sources))
+		}
+		results, err := sources[0].Search(context.Background(), "dune")
+		if err != nil || len(results) != 1 {
+			t.Fatalf("preferred_language %q: Search() = %v, %v; want one result", tt.lang, results, err)
+		}
+		if got := results[0]; got.Language != tt.wantLanguage || got.Publisher != tt.wantPublisher {
+			t.Errorf("preferred_language %q: picked the %q edition from %q, want %q from %q",
+				tt.lang, got.Language, got.Publisher, tt.wantLanguage, tt.wantPublisher)
 		}
 	}
 }

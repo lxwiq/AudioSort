@@ -20,24 +20,32 @@ const metadataHTTPTimeout = 15 * time.Second
 // single place that maps source names to implementations, so the scan pipeline
 // and the search view can no longer drift apart.
 func MetadataSources(cfg *config.Config) []metadata.MetadataSource {
-	client := &http.Client{Timeout: metadataHTTPTimeout}
-	region := audibleRegion(cfg.PreferredLanguage)
+	return metadataSources(cfg, &http.Client{Timeout: metadataHTTPTimeout})
+}
 
-	sources := buildSources(cfg.Sources, client, region)
+// metadataSources is MetadataSources with the HTTP client supplied by the
+// caller (tests use it to answer requests without the network).
+func metadataSources(cfg *config.Config, client *http.Client) []metadata.MetadataSource {
+	region := audibleRegion(cfg.PreferredLanguage)
+	language := editionLanguage(cfg.PreferredLanguage)
+
+	sources := buildSources(cfg.Sources, client, region, language)
 	if len(sources) == 0 {
-		sources = buildSources(config.AvailableSources, client, region)
+		sources = buildSources(config.AvailableSources, client, region, language)
 	}
 	return sources
 }
 
-func buildSources(names []string, client *http.Client, region string) []metadata.MetadataSource {
+// buildSources instantiates the named sources. region is the Audible
+// marketplace and language the edition language BookInfo favors.
+func buildSources(names []string, client *http.Client, region, language string) []metadata.MetadataSource {
 	var sources []metadata.MetadataSource
 	for _, name := range names {
 		switch name {
 		case "audible":
 			sources = append(sources, metadata.NewAudible(client, region))
 		case "bookinfo":
-			sources = append(sources, metadata.NewBookInfo(client))
+			sources = append(sources, metadata.NewBookInfo(client).WithPreferredLanguage(language))
 		case "googlebooks":
 			sources = append(sources, metadata.NewGoogleBooks(client))
 		case "openlibrary":
@@ -52,6 +60,14 @@ func buildSources(names []string, client *http.Client, region string) []metadata
 // "fr-FR", so both (in any case) must mean the same thing.
 func normalizeLanguageTag(lang string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(lang)), "_", "-")
+}
+
+// editionLanguage is the language whose editions BookInfo favors: the
+// language part of preferred_language ("fr_FR" -> "fr"), since editions are
+// tagged with a bare language. "" leaves BookInfo's default (English).
+func editionLanguage(lang string) string {
+	primary, _, _ := strings.Cut(normalizeLanguageTag(lang), "-")
+	return primary
 }
 
 // audibleRegion maps a preferred-language hint to the matching Audible TLD.
