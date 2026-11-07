@@ -145,7 +145,7 @@ func TestBoxesKeepTheirV1Widths(t *testing.T) {
 			{"config", cfgView.SetSize(w, 40).View(), w - 4},
 			{"cache", cacheView.SetSize(w, 40).View(), w - 4},
 			{"path input", NewPathInputModel("Scan", "", "/tmp").SetSize(w, 40).View(), w - 8},
-			{"search input", NewSearchModel(cfg, nil, "").SetSize(w, 40).View(), w - 4},
+			{"search input", NewSearchModel(cfg, "").SetSize(w, 40).View(), w - 4},
 		}
 		for _, c := range cases {
 			got := boxWidths(t, c.view)
@@ -218,7 +218,7 @@ func TestScanSpinnerAnimates(t *testing.T) {
 }
 
 func TestSearchSpinnerOnlyTicksWhileSearching(t *testing.T) {
-	m := NewSearchModel(config.DefaultConfig(), nil, "")
+	m := NewSearchModel(config.DefaultConfig(), "")
 	tick := m.spinner.Tick()
 	if _, cmd := m.Update(tick); cmd != nil {
 		t.Fatal("idle search should not keep the spinner running")
@@ -240,7 +240,7 @@ func TestSearchSpinnerOnlyTicksWhileSearching(t *testing.T) {
 func TestTextInputsUseBackgroundNeutralStyles(t *testing.T) {
 	inputs := map[string]textinput.Model{
 		"path":   NewPathInputModel("t", "", "/tmp").input,
-		"search": NewSearchModel(config.DefaultConfig(), nil, "").input,
+		"search": NewSearchModel(config.DefaultConfig(), "").input,
 		"modal":  NewTextModal("f", "t", "", false).textInput,
 	}
 	for name, ti := range inputs {

@@ -23,8 +23,11 @@ func expandHome(path string) string {
 // Centralising this avoids the configuration drift that came from seven
 // separate tea.NewProgram call sites. Terminal features (alt screen, ...) are
 // declared per frame by newView rather than passed as program options.
-func newProgram(model tea.Model) *tea.Program {
-	return tea.NewProgram(model)
+//
+// opts are extra program options; the entry points pass none, tests use them
+// to supply the input and discard the output.
+func newProgram(model tea.Model, opts ...tea.ProgramOption) *tea.Program {
+	return tea.NewProgram(model, opts...)
 }
 
 // newView wraps rendered screen content in a tea.View with the terminal

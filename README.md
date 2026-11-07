@@ -374,6 +374,9 @@ audiosort cache    # open the cache screen
 - Cache entries expire after 30 days
 - Use the **Cache** screen (`audiosort cache`) to see statistics, refresh them (`r`) or clear the
   cache (`c`, then confirm with `y`); `q` or `Esc` goes back
+- The cache file can only be open in one audiosort at a time. If it cannot be opened (for example
+  because another audiosort is running), the scan and cache screens say so and AudioSort carries on
+  without the cache
 
 ---
 

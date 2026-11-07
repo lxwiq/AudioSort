@@ -107,11 +107,19 @@ func BuildFetcher(cfg *config.Config, store *cache.Store) *metadata.Fetcher {
 
 // BuildFetcherFromConfig is a convenience wrapper for callers that do not yet
 // hold a cache handle: it opens the shared on-disk cache and returns it so the
-// caller can reuse the single handle (bbolt takes an exclusive file lock).
-// The returned store is nil if the cache could not be opened.
-func BuildFetcherFromConfig(cfg *config.Config) (*metadata.Fetcher, *cache.Store) {
-	store, _ := cache.NewStore(config.CachePath())
-	return BuildFetcher(cfg, store), store
+// caller can reuse the single handle (bbolt takes an exclusive file lock) and
+// Close it when done.
+//
+// The cache is optional: when it cannot be opened the fetcher is still
+// returned and works without it, the store is nil, and cacheErr says why so
+// the caller can tell the user (it wraps cache.ErrLocked when another
+// audiosort process holds the database).
+func BuildFetcherFromConfig(cfg *config.Config) (fetcher *metadata.Fetcher, store *cache.Store, cacheErr error) {
+	store, cacheErr = cache.NewStore(config.CachePath())
+	if cacheErr != nil {
+		store = nil
+	}
+	return BuildFetcher(cfg, store), store, cacheErr
 }
 
 // BuildPipeline builds a processing pipeline for the given source/destination

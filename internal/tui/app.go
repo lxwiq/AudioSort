@@ -37,8 +37,8 @@ type standaloneModel struct {
 }
 
 // newStandaloneProgram builds a program that runs a single sub-view directly.
-func newStandaloneProgram(sub subView) *tea.Program {
-	return newProgram(standaloneModel{sub: sub})
+func newStandaloneProgram(sub subView, opts ...tea.ProgramOption) *tea.Program {
+	return newProgram(standaloneModel{sub: sub}, opts...)
 }
 
 func (s standaloneModel) Init() tea.Cmd { return s.sub.Init() }
@@ -94,6 +94,9 @@ type ScanModel struct {
 
 	// Shared cache handle (owned by the root model / standalone entry point)
 	cache *cache.Store
+	// cacheNotice explains why the cache could not be opened ("" when it is
+	// open or was not needed).
+	cacheNotice string
 
 	// Cancellation for the in-flight scan / processing run. Stored on the model
 	// (copied by closure across Update copies, which all share one cancel func)
@@ -377,6 +380,9 @@ func (m ScanModel) viewBookList() string {
 	if m.dryRun {
 		sections = append(sections, WarningStyle.Render("DRY RUN: files will NOT be moved (press d to toggle)"))
 	}
+	if m.cacheNotice != "" {
+		sections = append(sections, renderCacheNotice(m.cacheNotice, m.width))
+	}
 	sections = append(sections, "")
 
 	// Book list
@@ -605,11 +611,22 @@ func (m ScanModel) viewHelp() string {
 
 // Run starts the scan TUI as a standalone CLI sub-command
 func Run(sourcePath string, cfg *config.Config) error {
+	return runScan(sourcePath, cfg)
+}
+
+// runScan is Run with extra program options (tests supply the input). The
+// store it opens is closed, releasing the file lock, once the program has
+// exited.
+func runScan(sourcePath string, cfg *config.Config, opts ...tea.ProgramOption) error {
 	if cfg == nil {
 		cfg = config.DefaultConfig()
 	}
 
-	store, _ := cache.NewStore(config.CachePath()) // optional; nil on failure
-	_, err := newStandaloneProgram(NewScanModel(sourcePath, cfg, store)).Run()
+	store, notice := openCache(config.CachePath())
+	defer store.Close()
+
+	m := NewScanModel(sourcePath, cfg, store)
+	m.cacheNotice = notice
+	_, err := newStandaloneProgram(m, opts...).Run()
 	return err
 }

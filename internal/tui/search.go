@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"audiosort/internal/cache"
 	"audiosort/internal/config"
 	"audiosort/internal/core"
 	"audiosort/pkg/models"
@@ -20,7 +19,6 @@ import (
 // SearchModel is the model for the search TUI
 type SearchModel struct {
 	config *config.Config
-	cache  *cache.Store
 
 	// Input
 	input    textinput.Model
@@ -48,9 +46,11 @@ type searchResultsMsg struct {
 	err     error
 }
 
-// NewSearchModel creates a new search model with the given configuration,
-// shared cache handle (may be nil) and optional initial query.
-func NewSearchModel(cfg *config.Config, store *cache.Store, initialQuery string) SearchModel {
+// NewSearchModel creates a new search model with the given configuration and
+// optional initial query. Searching queries the sources directly and never
+// reads the metadata cache, so the view does not hold a cache handle (whose
+// bbolt file lock would only block other audiosort processes).
+func NewSearchModel(cfg *config.Config, initialQuery string) SearchModel {
 	ti := NewTextInput()
 	ti.Placeholder = "Enter book title, author, or ISBN..."
 	ti.Focus()
@@ -60,7 +60,6 @@ func NewSearchModel(cfg *config.Config, store *cache.Store, initialQuery string)
 
 	return SearchModel{
 		config:    cfg,
-		cache:     store,
 		input:     ti,
 		query:     initialQuery,
 		searching: initialQuery != "",
@@ -366,7 +365,6 @@ func RunSearch(query string, cfg *config.Config) error {
 		cfg = config.DefaultConfig()
 	}
 
-	store, _ := cache.NewStore(config.CachePath()) // optional; nil on failure
-	_, err := newStandaloneProgram(NewSearchModel(cfg, store, query)).Run()
+	_, err := newStandaloneProgram(NewSearchModel(cfg, query)).Run()
 	return err
 }

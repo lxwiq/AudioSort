@@ -121,7 +121,7 @@ func TestPathInputEscCancels(t *testing.T) {
 }
 
 func TestSearchInputAcceptsTypingAndPaste(t *testing.T) {
-	m := NewSearchModel(config.DefaultConfig(), nil, "")
+	m := NewSearchModel(config.DefaultConfig(), "")
 	if !m.input.Focused() {
 		t.Fatal("search input should be focused on creation")
 	}
@@ -140,7 +140,7 @@ func TestSearchInputAcceptsTypingAndPaste(t *testing.T) {
 }
 
 func TestSearchEnterStartsSearchAndTabResets(t *testing.T) {
-	m := NewSearchModel(config.DefaultConfig(), nil, "")
+	m := NewSearchModel(config.DefaultConfig(), "")
 	sv := typeText(m, "dune")
 	sv, cmd := sv.Update(key("enter"))
 	sm := sv.(SearchModel)
