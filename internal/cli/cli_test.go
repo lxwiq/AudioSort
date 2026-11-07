@@ -171,6 +171,8 @@ func TestResolveScan_RejectsInvalidInput(t *testing.T) {
 	}{
 		{"no source", "", nil, "missing source directory"},
 		{"two sources", "", []string{src, src}, "expected one source directory"},
+		{"empty source", "", []string{""}, "source directory must not be empty"},
+		{"blank source", "", []string{"  "}, "source directory must not be empty"},
 		{"missing source", "", []string{filepath.Join(home, "nope")}, "does not exist"},
 		{"source is a file", "", []string{file}, "is not a directory"},
 		{"zero workers", "", []string{src, "--workers", "0"}, "invalid --workers 0"},

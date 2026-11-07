@@ -77,6 +77,11 @@ func runScan(cmd *cobra.Command, args []string) error {
 // the flags that were explicitly set. It returns the absolute source path and
 // the effective config.
 func resolveScan(cmd *cobra.Command, args []string) (string, *config.Config, error) {
+	// filepath.Abs("") is the current directory: an empty argument (e.g. an
+	// unset shell variable) must not silently scan, and move, the cwd.
+	if strings.TrimSpace(args[0]) == "" {
+		return "", nil, errors.New("source directory must not be empty")
+	}
 	sourcePath, err := absPath(args[0])
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid source path %q: %w", args[0], err)
