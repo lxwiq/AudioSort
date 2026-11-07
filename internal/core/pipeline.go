@@ -43,10 +43,7 @@ type Pipeline struct {
 
 // NewPipeline creates a new processing pipeline with the given options
 func NewPipeline(opts PipelineOptions) *Pipeline {
-	workers := opts.Workers
-	if workers <= 0 {
-		workers = 4
-	}
+	workers := clampWorkers(opts.Workers)
 
 	scanner := NewScanner(workers)
 	detector := NewDetector()
@@ -120,7 +117,18 @@ func (p *Pipeline) ProcessBooks(ctx context.Context, books []models.Audiobook, p
 
 		done++
 		if progress != nil {
-			progress <- ProgressUpdate{Done: done, Total: total}
+			update := ProgressUpdate{Done: done, Total: total}
+			select {
+			case progress <- update:
+			case <-ctx.Done():
+				// The consumer may be gone: never let a cancelled run
+				// block on progress reporting, but keep the update if
+				// there is room for it.
+				select {
+				case progress <- update:
+				default:
+				}
+			}
 		}
 	}
 
@@ -151,7 +159,8 @@ func (p *Pipeline) Run(ctx context.Context, sourcePath string) (*models.Summary,
 	return summary, nil
 }
 
-// processAudiobooks processes audiobooks through the metadata fetching and organization stages
+// processAudiobooks processes audiobooks through the metadata fetching and organization stages.
+// The caller must drain the returned channel until it is closed.
 func (p *Pipeline) processAudiobooks(ctx context.Context, audiobookChan <-chan models.Audiobook) <-chan models.Result {
 	results := make(chan models.Result)
 
@@ -198,15 +207,16 @@ func (p *Pipeline) processAudiobooks(ctx context.Context, audiobookChan <-chan m
 }
 
 // worker processes individual audiobooks: fetch metadata -> organize -> write outputs
+//
+// Once cancelled it stops taking new books, but the result of a book it has
+// started is always delivered (the consumer drains results until close):
+// dropping it would hide files that were moved, or a rollback error.
 func (p *Pipeline) worker(ctx context.Context, books <-chan models.Audiobook, results chan<- models.Result) {
 	for book := range books {
-		result := p.processOne(ctx, &book)
-
-		select {
-		case results <- result:
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
 		}
+		results <- p.processOne(ctx, &book)
 	}
 }
 
@@ -248,8 +258,10 @@ func (p *Pipeline) processOne(ctx context.Context, book *models.Audiobook) model
 			return result
 		}
 
-		// Stage 3: Write additional outputs (metadata files, covers, etc.)
-		if len(p.writers) > 0 {
+		// Stage 3: Write additional outputs (metadata files, covers, etc.),
+		// only for books that were actually placed: a skipped book's
+		// destination belongs to an existing book and must not be touched.
+		if len(p.writers) > 0 && book.Status == models.StatusDone {
 			destPath := p.detector.BuildPath(p.organizer.pattern, book.Metadata)
 			for _, writer := range p.writers {
 				if err := writer.Write(ctx, book, destPath); err != nil {
