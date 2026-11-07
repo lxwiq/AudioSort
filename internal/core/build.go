@@ -95,13 +95,17 @@ func BuildPipeline(cfg *config.Config, sourcePath, destPath string, fetcher *met
 		SkipExist:  cfg.SkipExisting,
 		DryRun:     dryRun,
 		Fetcher:    fetcher,
-		Writers:    buildWriters(cfg.Outputs, destPath),
+		Writers:    buildWriters(cfg.Outputs, destPath, cfg.SkipExisting),
 	})
 }
 
 // buildWriters instantiates the sidecar-file writers selected in the config.
 // The writers share one HTTP client (used by the cover downloader).
-func buildWriters(outputs []string, destPath string) []Writer {
+// skipExisting mirrors the skip_existing setting (on by default): a sidecar
+// already in the book's folder, such as the user's own cover.jpg or
+// metadata.opf copied along with the audio files, is kept rather than
+// replaced (and an existing cover is not downloaded again).
+func buildWriters(outputs []string, destPath string, skipExisting bool) []Writer {
 	if len(outputs) == 0 {
 		return nil
 	}
@@ -110,11 +114,17 @@ func buildWriters(outputs []string, destPath string) []Writer {
 	for _, o := range outputs {
 		switch o {
 		case "opf":
-			writers = append(writers, output.NewOPFWriter(destPath))
+			w := output.NewOPFWriter(destPath)
+			w.SkipExisting = skipExisting
+			writers = append(writers, w)
 		case "cover":
-			writers = append(writers, output.NewCoverWriter(destPath, client))
+			w := output.NewCoverWriter(destPath, client)
+			w.SkipExisting = skipExisting
+			writers = append(writers, w)
 		case "json":
-			writers = append(writers, output.NewJSONWriter(destPath))
+			w := output.NewJSONWriter(destPath)
+			w.SkipExisting = skipExisting
+			writers = append(writers, w)
 		}
 	}
 	return writers

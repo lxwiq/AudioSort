@@ -3,10 +3,16 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"audiosort/internal/config"
+	"audiosort/internal/output"
 	"audiosort/pkg/models"
 )
 
@@ -102,15 +108,89 @@ func TestAudibleRegionFromLanguage(t *testing.T) {
 }
 
 func TestBuildWritersFromOutputs(t *testing.T) {
-	if w := buildWriters(nil, "/dest"); w != nil {
+	if w := buildWriters(nil, "/dest", true); w != nil {
 		t.Fatalf("no outputs should yield no writers, got %d", len(w))
 	}
-	w := buildWriters([]string{"opf", "cover", "json"}, "/dest")
+	w := buildWriters([]string{"opf", "cover", "json"}, "/dest", true)
 	if len(w) != 3 {
 		t.Fatalf("expected 3 writers, got %d", len(w))
 	}
 	// Unknown output names are ignored.
-	if w := buildWriters([]string{"opf", "bogus"}, "/dest"); len(w) != 1 {
+	if w := buildWriters([]string{"opf", "bogus"}, "/dest", true); len(w) != 1 {
 		t.Fatalf("unknown outputs should be skipped, got %d writers", len(w))
+	}
+}
+
+func TestBuildWritersHonourSkipExisting(t *testing.T) {
+	for _, skip := range []bool{true, false} {
+		writers := buildWriters([]string{"opf", "cover", "json"}, "/dest", skip)
+		if len(writers) != 3 {
+			t.Fatalf("expected 3 writers, got %d", len(writers))
+		}
+		for _, w := range writers {
+			var got bool
+			switch w := w.(type) {
+			case *output.OPFWriter:
+				got = w.SkipExisting
+			case *output.CoverWriter:
+				got = w.SkipExisting
+			case *output.JSONWriter:
+				got = w.SkipExisting
+			default:
+				t.Fatalf("unexpected writer type %T", w)
+			}
+			if got != skip {
+				t.Errorf("skip_existing=%v: %T.SkipExisting = %v", skip, w, got)
+			}
+		}
+	}
+}
+
+// With skip_existing (the default) the user's own cover.jpg and metadata.opf,
+// copied along with the audio files, must survive the sidecar writers (and the
+// cover must not even be downloaded); with it off they are replaced.
+func TestBuildPipelineSidecarsHonourSkipExisting(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("\xff\xd8\xff\xe0 downloaded jpeg"))
+	}))
+	defer srv.Close()
+
+	for _, skip := range []bool{true, false} {
+		hits.Store(0)
+		src, dest := t.TempDir(), t.TempDir()
+		book := makeBook(t, filepath.Join(src, "book"), map[string]string{
+			"01.mp3":       "audio",
+			"cover.jpg":    "my own cover",
+			"metadata.opf": "my own opf",
+		}, "Title")
+		book.Metadata.CoverURL = srv.URL + "/cover.jpg"
+
+		cfg := config.DefaultConfig()
+		cfg.Outputs = []string{"opf", "cover"}
+		cfg.SkipExisting = skip
+		p := BuildPipeline(cfg, src, dest, nil, false)
+		summary := p.ProcessBooks(context.Background(), []models.Audiobook{*book}, nil)
+		if summary.Processed != 1 {
+			t.Fatalf("skip_existing=%v: summary = %+v, want 1 processed (failures: %v)", skip, *summary, summary.Failures)
+		}
+
+		dir := filepath.Join(dest, "Author", "Title")
+		assertContent(t, filepath.Join(dir, "01.mp3"), "audio")
+		cover := readTestFile(t, filepath.Join(dir, "cover.jpg"))
+		opf := readTestFile(t, filepath.Join(dir, "metadata.opf"))
+		if skip {
+			if cover != "my own cover" || opf != "my own opf" {
+				t.Errorf("skip_existing=true must keep the existing sidecars, got cover %q, opf %q", cover, opf)
+			}
+			if n := hits.Load(); n != 0 {
+				t.Errorf("skip_existing=true with an existing cover must not download it (%d requests)", n)
+			}
+		} else {
+			if cover == "my own cover" || !strings.Contains(opf, "<package") {
+				t.Errorf("skip_existing=false should replace the sidecars, got cover %q, opf %q", cover, opf)
+			}
+		}
 	}
 }
