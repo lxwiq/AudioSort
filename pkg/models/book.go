@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const UnknownAuthor = "_unknown_"
 
@@ -22,16 +25,26 @@ type BookMetadata struct {
 	Source         string   `json:"source"`
 }
 
+// PrimaryAuthor returns the first non-blank author (trimmed), or UnknownAuthor
+// when there is none. Blank entries, as some metadata sources return, are
+// skipped so they cannot turn into an empty folder name.
 func (b BookMetadata) PrimaryAuthor() string {
-	if len(b.Authors) > 0 {
-		return b.Authors[0]
+	if author := firstNonBlank(b.Authors); author != "" {
+		return author
 	}
 	return UnknownAuthor
 }
 
+// PrimaryNarrator returns the first non-blank narrator (trimmed), or "".
 func (b BookMetadata) PrimaryNarrator() string {
-	if len(b.Narrators) > 0 {
-		return b.Narrators[0]
+	return firstNonBlank(b.Narrators)
+}
+
+func firstNonBlank(values []string) string {
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
 	}
 	return ""
 }
