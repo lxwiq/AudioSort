@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,8 +13,6 @@ import (
 
 	"audiosort/pkg/models"
 )
-
-var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
 
 // audibleRegionRegex accepts Audible marketplace TLDs such as "com", "fr",
 // "co.uk", "com.au" or "co.jp". Anything else would be spliced into the API
@@ -88,6 +85,7 @@ type audibleProduct struct {
 	ReleaseDate   string            `json:"release_date"`
 	Language      string            `json:"language"`
 	Summary       string            `json:"merchandising_summary"`
+	PublisherDesc string            `json:"publisher_summary"`
 	ProductImages map[string]string `json:"product_images"`
 }
 
@@ -113,20 +111,23 @@ func parseAudibleResponse(body []byte) ([]models.BookMetadata, error) {
 	var books []models.BookMetadata
 	for _, p := range result.Products {
 		book := models.BookMetadata{
-			Title:       p.Title,
+			Title:       strings.TrimSpace(p.Title),
 			Authors:     names(p.Authors),
 			Narrators:   names(p.Narrators),
-			Publisher:   p.PublisherName,
+			Publisher:   strings.TrimSpace(p.PublisherName),
 			PublishYear: extractYear(p.ReleaseDate),
-			Language:    p.Language,
-			Summary:     stripHTML(p.Summary),
+			Language:    normalizeLanguage(p.Language),
+			Summary:     stripHTML(firstNonEmpty(p.Summary, p.PublisherDesc)),
 			CoverURL:    largestImage(p.ProductImages),
-			ASIN:        p.ASIN,
+			ASIN:        strings.TrimSpace(p.ASIN),
 			Source:      "audible",
 		}
-		if len(p.Series) > 0 {
-			book.Series = p.Series[0].Title
-			book.SeriesPosition = p.Series[0].Sequence
+		for _, s := range p.Series {
+			if title := strings.TrimSpace(s.Title); title != "" {
+				book.Series = title
+				book.SeriesPosition = strings.TrimSpace(s.Sequence)
+				break
+			}
 		}
 		books = append(books, book)
 	}
@@ -134,48 +135,34 @@ func parseAudibleResponse(body []byte) ([]models.BookMetadata, error) {
 }
 
 func names(list []audibleName) []string {
-	if len(list) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(list))
+	raw := make([]string, 0, len(list))
 	for _, n := range list {
-		if n.Name != "" {
-			out = append(out, n.Name)
-		}
+		raw = append(raw, n.Name)
 	}
-	return out
+	return cleanNames(raw)
 }
 
-// largestImage returns the image URL with the largest numeric size key.
+// largestImage returns the non-empty image URL with the largest numeric size
+// key, falling back to the first non-numeric key in sorted order.
 func largestImage(images map[string]string) string {
-	if len(images) == 0 {
-		return ""
-	}
-	sizes := make([]int, 0, len(images))
-	for k := range images {
+	best, bestSize := "", -1
+	var other []string
+	for k, v := range images {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
 		if n, err := strconv.Atoi(k); err == nil {
-			sizes = append(sizes, n)
+			if n > bestSize || (n == bestSize && v < best) {
+				best, bestSize = v, n
+			}
+			continue
 		}
+		other = append(other, k)
 	}
-	if len(sizes) == 0 {
-		// No numeric keys; return any value deterministically.
-		keys := make([]string, 0, len(images))
-		for k := range images {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		return images[keys[0]]
+	if best != "" || len(other) == 0 {
+		return best
 	}
-	sort.Ints(sizes)
-	return images[strconv.Itoa(sizes[len(sizes)-1])]
-}
-
-// stripHTML removes HTML tags and unescapes entities from a summary string.
-func stripHTML(s string) string {
-	if s == "" {
-		return ""
-	}
-	s = htmlTagRegex.ReplaceAllString(s, "")
-	s = html.UnescapeString(s)
-	return strings.TrimSpace(s)
+	sort.Strings(other)
+	return strings.TrimSpace(images[other[0]])
 }

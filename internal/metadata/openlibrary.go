@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"audiosort/pkg/models"
 )
@@ -70,32 +71,23 @@ func (o *OpenLibrary) Search(ctx context.Context, query string) ([]models.BookMe
 	var books []models.BookMetadata
 	for _, doc := range result.Docs {
 		book := models.BookMetadata{
-			Title:   doc.Title,
-			Authors: doc.AuthorName,
-			Source:  "openlibrary",
+			Title:     strings.TrimSpace(doc.Title),
+			Authors:   cleanNames(doc.AuthorName),
+			Publisher: firstNonEmpty(doc.Publisher...),
+			Language:  normalizeLanguage(firstNonEmpty(doc.Language...)),
+			// The isbn list mixes ISBN-10s, ISBN-13s and junk in no order.
+			ISBN:   pickISBN(doc.ISBN...),
+			Source: "openlibrary",
 		}
 
-		if len(doc.Publisher) > 0 {
-			book.Publisher = doc.Publisher[0]
-		}
 		if doc.FirstPublishYear > 0 {
 			book.PublishYear = fmt.Sprintf("%d", doc.FirstPublishYear)
 		}
-		if len(doc.Language) > 0 {
-			book.Language = doc.Language[0]
-		}
-		if len(doc.Subject) > 0 {
-			limit := 5
-			if len(doc.Subject) < limit {
-				limit = len(doc.Subject)
-			}
-			book.Genres = doc.Subject[:limit]
+		if genres := cleanNames(doc.Subject); len(genres) > 0 {
+			book.Genres = genres[:min(len(genres), 5)]
 		}
 		if doc.CoverI > 0 {
 			book.CoverURL = fmt.Sprintf("https://covers.openlibrary.org/b/id/%d-L.jpg", doc.CoverI)
-		}
-		if len(doc.ISBN) > 0 {
-			book.ISBN = doc.ISBN[0]
 		}
 
 		books = append(books, book)

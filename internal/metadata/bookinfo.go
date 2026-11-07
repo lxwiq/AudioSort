@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"audiosort/pkg/models"
 )
@@ -13,8 +14,9 @@ const bookInfoBaseURL = "https://api.bookinfo.pro"
 
 // BookInfo implements MetadataSource for BookInfo.pro API (GoodReads alternative)
 type BookInfo struct {
-	client  *http.Client
-	baseURL string // API root; overridden in tests
+	client   *http.Client
+	baseURL  string // API root; overridden in tests
+	language string // preferred edition language (ISO 639-1); "" means English
 }
 
 // NewBookInfo creates a new BookInfo metadata source. A nil client selects the
@@ -86,55 +88,121 @@ func (b *BookInfo) getWork(ctx context.Context, base string, workID int64) (*mod
 	return b.workToMetadata(&work), nil
 }
 
+// WithPreferredLanguage sets the language whose editions are favored when a
+// work has several (any spelling normalizeLanguage understands, e.g. "fr",
+// "fre", "French"). The default is English. It returns b for chaining.
+func (b *BookInfo) WithPreferredLanguage(lang string) *BookInfo {
+	b.language = normalizeLanguage(lang)
+	return b
+}
+
 // workToMetadata converts BookInfo work to BookMetadata
 func (b *BookInfo) workToMetadata(work *bookInfoWork) *models.BookMetadata {
 	meta := &models.BookMetadata{
-		Title:       work.Title,
+		Title:       firstNonEmpty(work.Title, work.FullTitle),
 		PublishYear: extractYear(work.ReleaseDateRaw),
-		Genres:      work.Genres,
+		Genres:      cleanNames(work.Genres),
 		Source:      "bookinfo",
 	}
 
 	// Extract authors
+	authors := make([]string, 0, len(work.Authors))
 	for _, author := range work.Authors {
-		meta.Authors = append(meta.Authors, author.Name)
+		authors = append(authors, author.Name)
 	}
+	meta.Authors = cleanNames(authors)
 
 	// Extract series info
-	if len(work.Series) > 0 {
-		series := work.Series[0]
-		meta.Series = series.Title
-		if len(series.LinkItems) > 0 {
-			meta.SeriesPosition = series.LinkItems[0].PositionInSeries
+	for _, series := range work.Series {
+		if title := strings.TrimSpace(series.Title); title != "" {
+			meta.Series = title
+			meta.SeriesPosition = seriesPosition(series, work.ForeignID)
+			break
 		}
 	}
 
 	// Get best book info (description, cover, ISBN, etc.)
 	if len(work.Books) > 0 {
-		// Prefer English editions
-		bestBook := work.Books[0]
-		for _, book := range work.Books {
-			if book.Language == "eng" && book.Description != "" {
-				bestBook = book
-				break
-			}
-		}
+		bestBook := bestEdition(work.Books, orDefault(b.language, "en"))
 
-		meta.Summary = bestBook.Description
-		meta.Publisher = bestBook.Publisher
-		meta.CoverURL = bestBook.ImageURL
-		meta.ISBN = bestBook.ISBN13
-		meta.ASIN = bestBook.ASIN
-
-		// Extract narrators from contributors
-		for _, contrib := range bestBook.Contributors {
-			if contrib.Role == "Narrator" {
-				meta.Narrators = append(meta.Narrators, contrib.Name)
-			}
-		}
+		meta.Summary = stripHTML(bestBook.Description)
+		meta.Publisher = strings.TrimSpace(bestBook.Publisher)
+		meta.CoverURL = strings.TrimSpace(bestBook.ImageURL)
+		meta.ISBN = normalizeISBN(bestBook.ISBN13)
+		meta.ASIN = strings.TrimSpace(bestBook.ASIN)
+		meta.Language = normalizeLanguage(bestBook.Language)
+		meta.Narrators = narrators(bestBook)
 	}
 
 	return meta
+}
+
+// bestEdition picks the edition whose fields are most useful. A description
+// matters most, then the preferred language, then audiobook narrators, a
+// cover and a valid ISBN. The weights are powers of two, so a described
+// edition in the preferred language always beats every other combination.
+// Ties keep the API's order.
+func bestEdition(books []bookInfoBook, lang string) bookInfoBook {
+	best, bestScore := books[0], -1
+	for _, book := range books {
+		score := 0
+		if strings.TrimSpace(book.Description) != "" {
+			score += 16
+		}
+		if lang != "" && normalizeLanguage(book.Language) == lang {
+			score += 8
+		}
+		if len(narrators(book)) > 0 {
+			score += 4
+		}
+		if strings.TrimSpace(book.ImageURL) != "" {
+			score += 2
+		}
+		if normalizeISBN(book.ISBN13) != "" {
+			score++
+		}
+		if score > bestScore {
+			best, bestScore = book, score
+		}
+	}
+	return best
+}
+
+// narrators lists an edition's contributors credited as narrator.
+func narrators(book bookInfoBook) []string {
+	var names []string
+	for _, c := range book.Contributors {
+		if strings.EqualFold(strings.TrimSpace(c.Role), "narrator") {
+			names = append(names, c.Name)
+		}
+	}
+	return cleanNames(names)
+}
+
+// seriesPosition returns the position of the work in the series: the link
+// item for this work when present (LinkItems may list other works of the
+// series too), otherwise the first link item.
+func seriesPosition(series bookInfoSeries, workID int64) string {
+	pick := func(l bookInfoSeriesLink) string {
+		if p := strings.TrimSpace(l.PositionInSeries); p != "" {
+			return p
+		}
+		if l.SeriesPosition > 0 {
+			return strconv.Itoa(l.SeriesPosition)
+		}
+		return ""
+	}
+	if workID != 0 {
+		for _, l := range series.LinkItems {
+			if l.ForeignWorkID == workID {
+				return pick(l)
+			}
+		}
+	}
+	if len(series.LinkItems) > 0 {
+		return pick(series.LinkItems[0])
+	}
+	return ""
 }
 
 // BookInfo API response structures
