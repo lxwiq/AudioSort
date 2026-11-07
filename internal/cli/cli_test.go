@@ -141,6 +141,20 @@ func TestResolveScan_RelativePathsBecomeAbsolute(t *testing.T) {
 	if !filepath.IsAbs(cfg.DefaultOutput) || filepath.Base(cfg.DefaultOutput) != "organized" {
 		t.Errorf("destination = %q, want an absolute path to organized", cfg.DefaultOutput)
 	}
+
+	// The same applies to a relative default_output and --config path.
+	writeFile(t, filepath.Join(dir, "rel.yaml"), "default_output: library\n")
+	cfgFile = "rel.yaml"
+	_, cfg, err = runScanFlags(t, "books")
+	if err != nil {
+		t.Fatalf("scan error = %v", err)
+	}
+	if !filepath.IsAbs(cfg.DefaultOutput) || filepath.Base(cfg.DefaultOutput) != "library" {
+		t.Errorf("destination = %q, want an absolute path to library", cfg.DefaultOutput)
+	}
+	if p, _ := config.Path(); !filepath.IsAbs(p) {
+		t.Errorf("config path = %q, want it made absolute", p)
+	}
 }
 
 func TestResolveScan_RejectsInvalidInput(t *testing.T) {

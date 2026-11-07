@@ -21,7 +21,10 @@ import (
 // is set (the config command may be about to create it).
 func loadConfig(allowMissing bool) (*config.Config, error) {
 	if cfgFile != "" {
-		path := config.ExpandHome(cfgFile)
+		path, err := absPath(cfgFile)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --config %q: %w", cfgFile, err)
+		}
 		if !allowMissing {
 			if _, err := os.Stat(path); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {

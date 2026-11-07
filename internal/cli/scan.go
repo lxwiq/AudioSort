@@ -97,14 +97,15 @@ func resolveScan(cmd *cobra.Command, args []string) (string, *config.Config, err
 	}
 
 	flags := cmd.Flags()
+	output := cfg.DefaultOutput
 	if flags.Changed("output") {
-		output, _ := flags.GetString("output")
+		output, _ = flags.GetString("output")
 		if strings.TrimSpace(output) == "" {
 			return "", nil, errors.New("--output must not be empty")
 		}
-		if cfg.DefaultOutput, err = absPath(output); err != nil {
-			return "", nil, fmt.Errorf("invalid --output %q: %w", output, err)
-		}
+	}
+	if cfg.DefaultOutput, err = absPath(output); err != nil {
+		return "", nil, fmt.Errorf("invalid destination %q: %w", output, err)
 	}
 	if flags.Changed("format") {
 		format, _ := flags.GetString("format")
