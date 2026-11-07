@@ -2,25 +2,28 @@ package metadata
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"audiosort/pkg/models"
 )
 
 var yearRegex = regexp.MustCompile(`\d{4}`)
 
+const googleBooksBaseURL = "https://www.googleapis.com/books/v1"
+
 // GoogleBooks implements MetadataSource for Google Books API
 type GoogleBooks struct {
-	client *http.Client
+	client  *http.Client
+	baseURL string // API root; overridden in tests
 }
 
-// NewGoogleBooks creates a new Google Books metadata source
+// NewGoogleBooks creates a new Google Books metadata source. A nil client
+// selects the package's shared client, which has a request timeout.
 func NewGoogleBooks(client *http.Client) *GoogleBooks {
-	return &GoogleBooks{client: client}
+	return &GoogleBooks{client: clientOrDefault(client), baseURL: googleBooksBaseURL}
 }
 
 // Name returns the source identifier
@@ -40,40 +43,22 @@ func (g *GoogleBooks) Supports(lang string) bool {
 
 // Search queries Google Books API for metadata
 func (g *GoogleBooks) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
-	apiURL := fmt.Sprintf(
-		"https://www.googleapis.com/books/v1/volumes?q=%s&maxResults=5",
-		url.QueryEscape(query),
-	)
-
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := g.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("API request failed with status %d", resp.StatusCode)
-	}
+	params := url.Values{}
+	params.Set("q", query)
+	params.Set("maxResults", "5")
+	apiURL := orDefault(g.baseURL, googleBooksBaseURL) + "/volumes?" + params.Encode()
 
 	var result struct {
 		Items []struct {
 			VolumeInfo struct {
-				Title         string   `json:"title"`
-				Authors       []string `json:"authors"`
-				Publisher     string   `json:"publisher"`
-				PublishedDate string   `json:"publishedDate"`
-				Description   string   `json:"description"`
-				Language      string   `json:"language"`
-				Categories    []string `json:"categories"`
-				ImageLinks    struct {
-					Thumbnail string `json:"thumbnail"`
-					Large     string `json:"large"`
-				} `json:"imageLinks"`
+				Title               string           `json:"title"`
+				Authors             []string         `json:"authors"`
+				Publisher           string           `json:"publisher"`
+				PublishedDate       string           `json:"publishedDate"`
+				Description         string           `json:"description"`
+				Language            string           `json:"language"`
+				Categories          []string         `json:"categories"`
+				ImageLinks          googleImageLinks `json:"imageLinks"`
 				IndustryIdentifiers []struct {
 					Type       string `json:"type"`
 					Identifier string `json:"identifier"`
@@ -82,7 +67,7 @@ func (g *GoogleBooks) Search(ctx context.Context, query string) ([]models.BookMe
 		} `json:"items"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := getJSON(ctx, g.client, g.Name(), apiURL, &result); err != nil {
 		return nil, err
 	}
 
@@ -90,33 +75,48 @@ func (g *GoogleBooks) Search(ctx context.Context, query string) ([]models.BookMe
 	for _, item := range result.Items {
 		v := item.VolumeInfo
 		book := models.BookMetadata{
-			Title:       v.Title,
-			Authors:     v.Authors,
-			Publisher:   v.Publisher,
+			Title:       strings.TrimSpace(v.Title),
+			Authors:     cleanNames(v.Authors),
+			Publisher:   strings.TrimSpace(v.Publisher),
 			PublishYear: extractYear(v.PublishedDate),
-			Summary:     v.Description,
-			Language:    v.Language,
-			Genres:      v.Categories,
+			Summary:     stripHTML(v.Description),
+			Language:    normalizeLanguage(v.Language),
+			Genres:      cleanNames(v.Categories),
+			CoverURL:    v.ImageLinks.best(),
 			Source:      "googlebooks",
 		}
 
-		if v.ImageLinks.Large != "" {
-			book.CoverURL = v.ImageLinks.Large
-		} else {
-			book.CoverURL = v.ImageLinks.Thumbnail
-		}
-
+		// Prefer an ISBN-13, but fall back to an ISBN-10 (normalized to 13).
+		var isbn13, isbn10 []string
 		for _, id := range v.IndustryIdentifiers {
-			if id.Type == "ISBN_13" {
-				book.ISBN = id.Identifier
-				break
+			switch id.Type {
+			case "ISBN_13":
+				isbn13 = append(isbn13, id.Identifier)
+			case "ISBN_10":
+				isbn10 = append(isbn10, id.Identifier)
 			}
 		}
+		book.ISBN = pickISBN(append(isbn13, isbn10...)...)
 
 		books = append(books, book)
 	}
 
 	return books, nil
+}
+
+// googleImageLinks lists the cover sizes Google Books may return.
+type googleImageLinks struct {
+	SmallThumbnail string `json:"smallThumbnail"`
+	Thumbnail      string `json:"thumbnail"`
+	Small          string `json:"small"`
+	Medium         string `json:"medium"`
+	Large          string `json:"large"`
+	ExtraLarge     string `json:"extraLarge"`
+}
+
+// best returns the largest available cover, as an https URL.
+func (l googleImageLinks) best() string {
+	return googleImageURL(firstNonEmpty(l.ExtraLarge, l.Large, l.Medium, l.Small, l.Thumbnail, l.SmallThumbnail))
 }
 
 // extractYear extracts the year from a date string
