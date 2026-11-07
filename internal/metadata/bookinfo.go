@@ -137,19 +137,22 @@ func (b *BookInfo) workToMetadata(work *bookInfoWork) *models.BookMetadata {
 	return meta
 }
 
-// bestEdition picks the edition whose fields are most useful. A description
-// matters most, then the preferred language, then audiobook narrators, a
-// cover and a valid ISBN. The weights are powers of two, so a described
-// edition in the preferred language always beats every other combination.
-// Ties keep the API's order.
+// bestEdition picks the edition whose fields are most useful. The preferred
+// language matters most, because the chosen edition also supplies the
+// language, cover, publisher and blurb written next to the user's files: an
+// English edition without a description must not lose to a described French
+// one. Then come a description, audiobook narrators, a cover and a valid
+// ISBN. The weights are powers of two, so a described edition in the
+// preferred language always beats every other combination. Ties keep the
+// API's order.
 func bestEdition(books []bookInfoBook, lang string) bookInfoBook {
 	best, bestScore := books[0], -1
 	for _, book := range books {
 		score := 0
-		if strings.TrimSpace(book.Description) != "" {
+		if lang != "" && normalizeLanguage(book.Language) == lang {
 			score += 16
 		}
-		if lang != "" && normalizeLanguage(book.Language) == lang {
+		if strings.TrimSpace(book.Description) != "" {
 			score += 8
 		}
 		if len(narrators(book)) > 0 {

@@ -198,6 +198,24 @@ func TestBookInfo_PreferredLanguage(t *testing.T) {
 	}
 }
 
+func TestBookInfo_PreferredLanguageBeatsForeignDescription(t *testing.T) {
+	// The edition also supplies the language, cover and publisher written to
+	// the OPF: a described French edition must not replace the English one
+	// for an English-preferring user just because it has a blurb.
+	work := &bookInfoWork{
+		Title: "Dune",
+		Books: []bookInfoBook{
+			{Language: "fre", Description: "Sur la planète Arrakis.", ImageURL: "https://img/fr.jpg", Publisher: "Pocket"},
+			{Language: "eng", ImageURL: "https://img/en.jpg", ISBN13: "9780441172719", Publisher: "Ace"},
+		},
+	}
+	meta := NewBookInfo(nil).workToMetadata(work)
+	if meta.Language != "en" || meta.CoverURL != "https://img/en.jpg" || meta.Publisher != "Ace" || meta.Summary != "" {
+		t.Errorf("language=%q cover=%q publisher=%q summary=%q, want the English edition",
+			meta.Language, meta.CoverURL, meta.Publisher, meta.Summary)
+	}
+}
+
 func TestParseAudibleResponse_Robustness(t *testing.T) {
 	books, err := parseAudibleResponse([]byte(`{"products": [{
 	  "asin": " B0TEST ",
