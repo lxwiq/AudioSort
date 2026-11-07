@@ -11,10 +11,10 @@ import (
 	"audiosort/internal/core"
 	"audiosort/pkg/models"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // SearchModel is the model for the search TUI
@@ -51,11 +51,11 @@ type searchResultsMsg struct {
 // NewSearchModel creates a new search model with the given configuration,
 // shared cache handle (may be nil) and optional initial query.
 func NewSearchModel(cfg *config.Config, store *cache.Store, initialQuery string) SearchModel {
-	ti := textinput.New()
+	ti := NewTextInput()
 	ti.Placeholder = "Enter book title, author, or ISBN..."
 	ti.Focus()
 	ti.CharLimit = 200
-	ti.Width = 50
+	ti.SetWidth(50)
 	ti.SetValue(initialQuery)
 
 	return SearchModel{
@@ -88,7 +88,7 @@ func (m SearchModel) Init() tea.Cmd {
 func (m SearchModel) SetSize(width, height int) subView {
 	m.width = width
 	m.height = height
-	m.input.Width = width - 10
+	m.input.SetWidth(width - 10)
 	return m
 }
 
@@ -97,7 +97,7 @@ func (m SearchModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "esc":
 			return m, func() tea.Msg { return backToMenuMsg{} }
@@ -144,6 +144,15 @@ func (m SearchModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 		}
 
 		// Handle text input when not showing results
+		if !m.searched && !m.searching {
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			cmds = append(cmds, cmd)
+		}
+
+	case tea.PasteMsg:
+		// Bubble Tea v2 delivers pastes as their own message (v1 sent a KeyMsg
+		// with Paste set), so forward them to the query input explicitly.
 		if !m.searched && !m.searching {
 			var cmd tea.Cmd
 			m.input, cmd = m.input.Update(msg)
@@ -200,7 +209,7 @@ func (m SearchModel) View() string {
 		}
 	} else {
 		// Input state
-		inputBox := InputFocusedStyle.Width(m.width - 6).Render(m.input.View())
+		inputBox := InputFocusedStyle.Width(m.width - 4).Render(m.input.View())
 		sections = append(sections, Section("Search Query", inputBox))
 		sections = append(sections, "")
 		sections = append(sections, DimStyle.Render("Press Enter to search"))
@@ -311,7 +320,7 @@ func (m SearchModel) renderBookDetails(book models.BookMetadata) string {
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return BoxStyle.Width(m.width - 6).Render(content)
+	return BoxStyle.Width(m.width - 4).Render(content)
 }
 
 // doSearch creates a command to search for metadata. It uses the same source

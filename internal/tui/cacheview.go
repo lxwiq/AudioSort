@@ -7,8 +7,8 @@ import (
 	"audiosort/internal/cache"
 	"audiosort/internal/config"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // CacheModel is the model for the cache TUI
@@ -116,7 +116,7 @@ func (m CacheModel) SetSize(width, height int) subView {
 // Update handles messages for the cache model
 func (m CacheModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if m.confirmClear {
 			// Handle confirmation dialog
 			switch msg.String() {
@@ -234,7 +234,7 @@ func (m CacheModel) renderCacheInfo() string {
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return BoxStyle.Width(m.width - 6).Render(content)
+	return BoxStyle.Width(m.width - 4).Render(content)
 }
 
 func (m CacheModel) renderConfirmDialog() string {
@@ -264,7 +264,7 @@ func (m CacheModel) renderConfirmDialog() string {
 
 	return BoxStyle.
 		BorderForeground(ColorWarning).
-		Width(m.width - 6).
+		Width(m.width - 4).
 		Align(lipgloss.Center).
 		Render(content)
 }

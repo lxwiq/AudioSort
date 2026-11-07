@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // PathInputModel is a TUI for entering a directory path
@@ -24,11 +24,11 @@ type PathInputModel struct {
 
 // NewPathInputModel creates a new path input model
 func NewPathInputModel(title, placeholder, defaultValue string) PathInputModel {
-	ti := textinput.New()
+	ti := NewTextInput()
 	ti.Placeholder = placeholder
 	ti.Focus()
 	ti.CharLimit = 500
-	ti.Width = 60
+	ti.SetWidth(60)
 
 	if defaultValue != "" {
 		ti.SetValue(defaultValue)
@@ -56,14 +56,16 @@ func (m PathInputModel) Init() tea.Cmd {
 func (m PathInputModel) SetSize(width, height int) subView {
 	m.width = width
 	m.height = height
-	m.input.Width = width - 20
+	m.input.SetWidth(width - 20)
 	return m
 }
 
 // Update handles input
 func (m PathInputModel) Update(msg tea.Msg) (subView, tea.Cmd) {
+	before := m.input.Value()
+
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			return m, func() tea.Msg {
@@ -91,14 +93,24 @@ func (m PathInputModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 		case "tab":
 			// Simple tab completion - find matching directories
 			m.autocomplete()
-			return m, nil
+			return m.clearErrIfEdited(before), nil
 		}
 	}
 
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	m.err = nil // Clear error on input change
-	return m, cmd
+	return m.clearErrIfEdited(before), cmd
+}
+
+// clearErrIfEdited drops the validation error once the user has changed the
+// path. Every other message (cursor blinks, terminal replies, cursor moves)
+// must leave it on screen: clearing it unconditionally erased it within one
+// blink, before it could be read.
+func (m PathInputModel) clearErrIfEdited(before string) PathInputModel {
+	if m.input.Value() != before {
+		m.err = nil
+	}
+	return m
 }
 
 // View renders the path input
@@ -113,8 +125,8 @@ func (m PathInputModel) View() string {
 	sections = append(sections, TextStyle.Render("Enter the path to your audiobooks folder:"))
 	sections = append(sections, "")
 
-	// Input box
-	inputStyle := InputFocusedStyle.Width(m.width - 10)
+	// Input box (lipgloss v2 Width includes the border)
+	inputStyle := InputFocusedStyle.Width(m.width - 8)
 	sections = append(sections, inputStyle.Render(m.input.View()))
 
 	// Error message

@@ -6,7 +6,7 @@ import (
 	"audiosort/internal/core"
 	"audiosort/pkg/models"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // scanCmd performs the initial scan for audiobooks under the given context, so

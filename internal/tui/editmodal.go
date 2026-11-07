@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // ModalMode defines the type of editor in the modal
@@ -67,11 +67,11 @@ type EditModal struct {
 
 // NewTextModal creates a modal for text input
 func NewTextModal(field, title, value string, isPath bool) EditModal {
-	ti := textinput.New()
+	ti := NewTextInput()
 	ti.SetValue(value)
 	ti.Focus()
 	ti.CharLimit = 256
-	ti.Width = 50
+	ti.SetWidth(50)
 
 	return EditModal{
 		mode:      ModalText,
@@ -181,7 +181,7 @@ func (m EditModal) Update(msg tea.Msg) (EditModal, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "esc":
 			m.visible = false
@@ -259,7 +259,7 @@ func (m EditModal) getValue() any {
 	return nil
 }
 
-func (m EditModal) updateText(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateText(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "tab":
 		// Autocomplete for paths
@@ -304,7 +304,7 @@ func (m *EditModal) autocomplete() {
 	}
 }
 
-func (m EditModal) updateBool(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateBool(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "left", "right", "h", "l", "space":
 		m.boolValue = !m.boolValue
@@ -312,7 +312,7 @@ func (m EditModal) updateBool(msg tea.KeyMsg) (EditModal, tea.Cmd) {
 	return m, nil
 }
 
-func (m EditModal) updateNumber(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateNumber(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "left", "h":
 		if m.numberValue > m.numberMin {
@@ -337,7 +337,7 @@ func (m EditModal) updateNumber(msg tea.KeyMsg) (EditModal, tea.Cmd) {
 	return m, nil
 }
 
-func (m EditModal) updateSelect(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateSelect(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.selectCursor > 0 {
@@ -351,7 +351,7 @@ func (m EditModal) updateSelect(msg tea.KeyMsg) (EditModal, tea.Cmd) {
 	return m, nil
 }
 
-func (m EditModal) updateMultiSelect(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateMultiSelect(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	if len(m.multiOrder) == 0 {
 		return m, nil
 	}
@@ -411,12 +411,13 @@ func (m EditModal) View() string {
 }
 
 func (m EditModal) renderModal(content string) string {
-	// Modal style with border
+	// Modal style with border. m.width is the inner (content + padding) width;
+	// lipgloss v2 Width includes the border, so add it back to keep the size.
 	modalStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(ColorPrimary).
-		Padding(1, 2).
-		Width(m.width)
+		Padding(1, 2)
+	modalStyle = modalStyle.Width(m.width + modalStyle.GetHorizontalBorderSize())
 
 	// Title
 	title := TitleStyle.Render(m.title)
@@ -428,7 +429,7 @@ func (m EditModal) renderModal(content string) string {
 }
 
 func (m EditModal) viewText() string {
-	input := InputFocusedStyle.Width(m.width - 8).Render(m.textInput.View())
+	input := InputFocusedStyle.Width(m.width - 6).Render(m.textInput.View())
 	help := DimStyle.Render("Tab: autocomplete  Enter: confirm  Esc: cancel")
 	return lipgloss.JoinVertical(lipgloss.Left, input, "", help)
 }
