@@ -257,6 +257,13 @@ func (c *Config) SaveFile(path string) error {
 		return err
 	}
 
+	// A symlinked config (e.g. kept in a dotfiles repo) must be updated in
+	// place: renaming over the link would replace it with a regular file and
+	// leave the real file stale.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}

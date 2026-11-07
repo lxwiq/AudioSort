@@ -267,6 +267,50 @@ func TestSaveFile_KeepsExistingPermissions(t *testing.T) {
 	}
 }
 
+func TestSaveFile_FollowsSymlink(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "audiosort.yaml")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("parallel_workers: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "config.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+
+	cfg := DefaultConfig()
+	cfg.ParallelWorkers = 7
+	if err := cfg.SaveFile(link); err != nil {
+		t.Fatalf("SaveFile() error = %v", err)
+	}
+
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Error("SaveFile() replaced the symlink with a regular file")
+	}
+	loaded, err := LoadFile(target)
+	if err != nil {
+		t.Fatalf("LoadFile(target) error = %v", err)
+	}
+	if loaded.ParallelWorkers != 7 {
+		t.Errorf("symlink target not updated: workers = %d, want 7", loaded.ParallelWorkers)
+	}
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o600 {
+		t.Errorf("target mode = %v, want the existing 0600 preserved", got)
+	}
+}
+
 func TestSaveFile_InvalidConfigLeavesFileUntouched(t *testing.T) {
 	isolateHome(t)
 	path := writeConfig(t, "parallel_workers: 2\n")
