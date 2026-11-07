@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -235,4 +236,69 @@ func containsHelper(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// Config files written by earlier versions must keep loading: "bnf" was a
+// default source with no implementation (ignored), and output_format json/all
+// were offered before sidecars moved to "outputs" (layout was audiobookshelf).
+func TestLoadFile_MigratesLegacyValues(t *testing.T) {
+	tests := []struct {
+		name        string
+		yaml        string
+		wantSources []string
+		wantFormat  string
+	}{
+		{
+			name:        "bnf source dropped",
+			yaml:        "sources: [googlebooks, openlibrary, audible, bnf]\n",
+			wantSources: []string{"googlebooks", "openlibrary", "audible"},
+			wantFormat:  "audiobookshelf",
+		},
+		{
+			name:        "json format",
+			yaml:        "output_format: json\n",
+			wantSources: AvailableSources,
+			wantFormat:  "audiobookshelf",
+		},
+		{
+			name:        "all format, mixed case",
+			yaml:        "output_format: ALL\nsources: [BNF, bookinfo]\n",
+			wantSources: []string{"bookinfo"},
+			wantFormat:  "audiobookshelf",
+		},
+		{
+			name:        "plex kept",
+			yaml:        "output_format: plex\n",
+			wantSources: AvailableSources,
+			wantFormat:  "plex",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadFile(path)
+			if err != nil {
+				t.Fatalf("LoadFile() error = %v, want legacy config to load", err)
+			}
+			if !slices.Equal(cfg.Sources, tt.wantSources) {
+				t.Errorf("Sources = %v, want %v", cfg.Sources, tt.wantSources)
+			}
+			if cfg.OutputFormat != tt.wantFormat {
+				t.Errorf("OutputFormat = %q, want %q", cfg.OutputFormat, tt.wantFormat)
+			}
+		})
+	}
+}
+
+func TestLoadFile_StillRejectsUnknownValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("sources: [goodreads]\noutput_format: epub\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("LoadFile() error = nil, want unknown source/format rejected")
+	}
 }

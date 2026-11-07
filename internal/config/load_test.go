@@ -125,9 +125,11 @@ func TestLoadFile_ReportsBadFilesClearly(t *testing.T) {
 			want:    []string{`unknown source "audibel"`, "audible, bookinfo", `unknown output "nfo"`},
 		},
 		{
-			name:    "legacy output_format",
-			content: "output_format: json\n",
-			want:    []string{`unknown format "json"`, `"outputs"`},
+			// Legacy json/all are migrated (TestLoadFile_MigratesLegacyValues);
+			// anything else is still rejected.
+			name:    "unknown output_format",
+			content: "output_format: epub\n",
+			want:    []string{`unknown format "epub"`, "audiobookshelf, plex"},
 		},
 		{
 			name:    "bad language",

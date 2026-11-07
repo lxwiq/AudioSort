@@ -154,6 +154,29 @@ func (c *Config) normalize() {
 	c.DefaultOutput = ExpandHome(strings.TrimSpace(c.DefaultOutput))
 }
 
+// legacySources are source names that earlier AudioSort versions wrote into
+// config files but that never had an implementation; they were ignored then.
+var legacySources = []string{"bnf"}
+
+// legacyFormats are output_format values earlier versions offered before
+// sidecar files moved to the "outputs" key. The folder layout they produced is
+// the audiobookshelf one.
+var legacyFormats = []string{"json", "all"}
+
+// migrateLegacy rewrites values saved by earlier versions so their config
+// files keep loading with the behavior they had, instead of failing
+// validation. It runs after normalize, on lower-cased names.
+func (c *Config) migrateLegacy() {
+	if c.Sources != nil {
+		c.Sources = slices.DeleteFunc(c.Sources, func(s string) bool {
+			return slices.Contains(legacySources, s)
+		})
+	}
+	if slices.Contains(legacyFormats, c.OutputFormat) {
+		c.OutputFormat = "audiobookshelf"
+	}
+}
+
 func normalizeNames(in []string) []string {
 	if in == nil {
 		return nil
@@ -226,6 +249,7 @@ func LoadFile(path string) (*Config, error) {
 	}
 
 	cfg.normalize()
+	cfg.migrateLegacy()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid config file %s:\n%w", path, err)
 	}
