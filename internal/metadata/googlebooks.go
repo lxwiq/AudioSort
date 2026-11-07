@@ -2,8 +2,6 @@ package metadata
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -13,14 +11,18 @@ import (
 
 var yearRegex = regexp.MustCompile(`\d{4}`)
 
+const googleBooksBaseURL = "https://www.googleapis.com/books/v1"
+
 // GoogleBooks implements MetadataSource for Google Books API
 type GoogleBooks struct {
-	client *http.Client
+	client  *http.Client
+	baseURL string // API root; overridden in tests
 }
 
-// NewGoogleBooks creates a new Google Books metadata source
+// NewGoogleBooks creates a new Google Books metadata source. A nil client
+// selects the package's shared client, which has a request timeout.
 func NewGoogleBooks(client *http.Client) *GoogleBooks {
-	return &GoogleBooks{client: client}
+	return &GoogleBooks{client: clientOrDefault(client), baseURL: googleBooksBaseURL}
 }
 
 // Name returns the source identifier
@@ -40,25 +42,10 @@ func (g *GoogleBooks) Supports(lang string) bool {
 
 // Search queries Google Books API for metadata
 func (g *GoogleBooks) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
-	apiURL := fmt.Sprintf(
-		"https://www.googleapis.com/books/v1/volumes?q=%s&maxResults=5",
-		url.QueryEscape(query),
-	)
-
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := g.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("API request failed with status %d", resp.StatusCode)
-	}
+	params := url.Values{}
+	params.Set("q", query)
+	params.Set("maxResults", "5")
+	apiURL := orDefault(g.baseURL, googleBooksBaseURL) + "/volumes?" + params.Encode()
 
 	var result struct {
 		Items []struct {
@@ -82,7 +69,7 @@ func (g *GoogleBooks) Search(ctx context.Context, query string) ([]models.BookMe
 		} `json:"items"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := getJSON(ctx, g.client, g.Name(), apiURL, &result); err != nil {
 		return nil, err
 	}
 

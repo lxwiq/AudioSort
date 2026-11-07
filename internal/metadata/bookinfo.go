@@ -2,10 +2,9 @@ package metadata
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"audiosort/pkg/models"
 )
@@ -14,12 +13,14 @@ const bookInfoBaseURL = "https://api.bookinfo.pro"
 
 // BookInfo implements MetadataSource for BookInfo.pro API (GoodReads alternative)
 type BookInfo struct {
-	client *http.Client
+	client  *http.Client
+	baseURL string // API root; overridden in tests
 }
 
-// NewBookInfo creates a new BookInfo metadata source
+// NewBookInfo creates a new BookInfo metadata source. A nil client selects the
+// package's shared client, which has a request timeout.
 func NewBookInfo(client *http.Client) *BookInfo {
-	return &BookInfo{client: client}
+	return &BookInfo{client: clientOrDefault(client), baseURL: bookInfoBaseURL}
 }
 
 // Name returns the source identifier
@@ -39,23 +40,12 @@ func (b *BookInfo) Supports(lang string) bool {
 
 // Search queries BookInfo API for metadata
 func (b *BookInfo) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
+	base := orDefault(b.baseURL, bookInfoBaseURL)
+
 	// Step 1: Search for works
-	searchURL := fmt.Sprintf("%s/search?q=%s", bookInfoBaseURL, url.QueryEscape(query))
-
-	req, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := b.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("search request failed with status %d", resp.StatusCode)
-	}
+	params := url.Values{}
+	params.Set("q", query)
+	searchURL := base + "/search?" + params.Encode()
 
 	var searchResults []struct {
 		BookID int64 `json:"bookId"`
@@ -65,45 +55,31 @@ func (b *BookInfo) Search(ctx context.Context, query string) ([]models.BookMetad
 		} `json:"author"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&searchResults); err != nil {
+	if err := getJSON(ctx, b.client, b.Name(), searchURL, &searchResults); err != nil {
 		return nil, err
 	}
 
-	if len(searchResults) == 0 {
-		return nil, nil
+	// Step 2: Get work details for the first result that has a work ID
+	// (requesting /work/0 for an entry without one can only fail).
+	for _, r := range searchResults {
+		if r.WorkID <= 0 {
+			continue
+		}
+		work, err := b.getWork(ctx, base, r.WorkID)
+		if err != nil {
+			return nil, err
+		}
+		return []models.BookMetadata{*work}, nil
 	}
-
-	// Step 2: Get work details for first result
-	workID := searchResults[0].WorkID
-	work, err := b.getWork(ctx, workID)
-	if err != nil {
-		return nil, err
-	}
-
-	return []models.BookMetadata{*work}, nil
+	return nil, nil
 }
 
 // getWork fetches detailed work information
-func (b *BookInfo) getWork(ctx context.Context, workID int64) (*models.BookMetadata, error) {
-	workURL := fmt.Sprintf("%s/work/%d", bookInfoBaseURL, workID)
-
-	req, err := http.NewRequestWithContext(ctx, "GET", workURL, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := b.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("work request failed with status %d", resp.StatusCode)
-	}
+func (b *BookInfo) getWork(ctx context.Context, base string, workID int64) (*models.BookMetadata, error) {
+	workURL := base + "/work/" + strconv.FormatInt(workID, 10)
 
 	var work bookInfoWork
-	if err := json.NewDecoder(resp.Body).Decode(&work); err != nil {
+	if err := getJSON(ctx, b.client, b.Name(), workURL, &work); err != nil {
 		return nil, err
 	}
 

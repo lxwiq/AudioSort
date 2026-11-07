@@ -2,7 +2,6 @@ package metadata
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,14 +9,22 @@ import (
 	"audiosort/pkg/models"
 )
 
+const openLibraryBaseURL = "https://openlibrary.org"
+
+// openLibraryFields restricts the search answer to the fields we decode;
+// popular works otherwise carry hundreds of ISBNs and subjects per document.
+const openLibraryFields = "title,author_name,publisher,first_publish_year,language,subject,cover_i,isbn"
+
 // OpenLibrary implements MetadataSource for Open Library API
 type OpenLibrary struct {
-	client *http.Client
+	client  *http.Client
+	baseURL string // API root; overridden in tests
 }
 
-// NewOpenLibrary creates a new Open Library metadata source
+// NewOpenLibrary creates a new Open Library metadata source. A nil client
+// selects the package's shared client, which has a request timeout.
 func NewOpenLibrary(client *http.Client) *OpenLibrary {
-	return &OpenLibrary{client: client}
+	return &OpenLibrary{client: clientOrDefault(client), baseURL: openLibraryBaseURL}
 }
 
 // Name returns the source identifier
@@ -37,25 +44,11 @@ func (o *OpenLibrary) Supports(lang string) bool {
 
 // Search queries Open Library API for metadata
 func (o *OpenLibrary) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
-	apiURL := fmt.Sprintf(
-		"https://openlibrary.org/search.json?q=%s&limit=5",
-		url.QueryEscape(query),
-	)
-
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := o.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("API request failed with status %d", resp.StatusCode)
-	}
+	params := url.Values{}
+	params.Set("q", query)
+	params.Set("limit", "5")
+	params.Set("fields", openLibraryFields)
+	apiURL := orDefault(o.baseURL, openLibraryBaseURL) + "/search.json?" + params.Encode()
 
 	var result struct {
 		Docs []struct {
@@ -70,7 +63,7 @@ func (o *OpenLibrary) Search(ctx context.Context, query string) ([]models.BookMe
 		} `json:"docs"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := getJSON(ctx, o.client, o.Name(), apiURL, &result); err != nil {
 		return nil, err
 	}
 

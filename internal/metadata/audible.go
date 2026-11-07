@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,24 +17,29 @@ import (
 
 var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
 
+// audibleRegionRegex accepts Audible marketplace TLDs such as "com", "fr",
+// "co.uk", "com.au" or "co.jp". Anything else would be spliced into the API
+// host name, so it is rejected.
+var audibleRegionRegex = regexp.MustCompile(`^[a-z]{2,3}(\.[a-z]{2,3})?$`)
+
 // Audible implements MetadataSource against the Audible catalog API. Unlike the
 // book-oriented sources it returns audiobook-specific fields — most importantly
 // narrators and series position — plus the ASIN.
 type Audible struct {
-	client *http.Client
-	region string // Audible TLD, e.g. "com", "fr", "de"
+	client  *http.Client
+	region  string // Audible TLD, e.g. "com", "fr", "de"
+	baseURL string // overrides the region-derived API root; set in tests
 }
 
 // NewAudible creates a new Audible metadata source for the given region TLD
-// (defaults to "com").
+// (defaults to "com", also used for an invalid region). A nil client selects
+// the package's shared client, which has a request timeout.
 func NewAudible(client *http.Client, region string) *Audible {
-	if client == nil {
-		client = &http.Client{}
-	}
-	if region == "" {
+	region = strings.ToLower(strings.TrimSpace(region))
+	if !audibleRegionRegex.MatchString(region) {
 		region = "com"
 	}
-	return &Audible{client: client, region: region}
+	return &Audible{client: clientOrDefault(client), region: region}
 }
 
 // Name returns the source identifier
@@ -55,29 +59,22 @@ func (a *Audible) Search(ctx context.Context, query string) ([]models.BookMetada
 	params.Set("products_sort_by", "Relevance")
 	params.Set("response_groups", "contributors,product_desc,series,media,product_attrs")
 
-	apiURL := fmt.Sprintf("https://api.audible.%s/1.0/catalog/products?%s", a.region, params.Encode())
+	region := a.region
+	if region == "" {
+		region = "com"
+	}
+	base := orDefault(a.baseURL, "https://api.audible."+region)
+	apiURL := base + "/1.0/catalog/products?" + params.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	body, err := getBody(ctx, a.client, a.Name(), apiURL)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "AudioSort/1.0")
-
-	resp, err := a.client.Do(req)
+	books, err := parseAudibleResponse(body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: decode response: %w", a.Name(), err)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("audible API request failed with status %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	return parseAudibleResponse(body)
+	return books, nil
 }
 
 // audibleProduct mirrors the subset of the Audible catalog product we use.
