@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"audiosort/internal/config"
 	"audiosort/internal/tui"
 	"audiosort/internal/version"
 
@@ -29,21 +28,26 @@ Run without arguments to launch the interactive menu.`,
 
 func runRoot(cmd *cobra.Command, args []string) error {
 	// Load config
-	cfg, err := config.Load()
+	cfg, err := loadConfig(false)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
+	reportSettings(cmd.ErrOrStderr(), cfg)
+	prepareCache(cmd)
 
 	// Launch main menu TUI
 	return tui.RunMenuWithAction(cfg)
 }
 
+// Execute runs the CLI. main prints the returned error to stderr and exits
+// with status 1.
 func Execute() error {
 	return rootCmd.Execute()
 }
 
 func init() {
 	// Global flags
-	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.config/audiosort/config.yaml)")
-	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
+	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default ~/.config/audiosort/config.yaml)")
+	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "print the effective settings to stderr before starting")
+	rootCmd.SetFlagErrorFunc(flagError)
 }
