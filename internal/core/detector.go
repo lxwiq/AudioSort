@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"audiosort/pkg/models"
 )
@@ -48,7 +50,10 @@ func (d *Detector) Detect(destPath string) Pattern {
 	// Analyze up to 20 directories to determine pattern
 	analyzed := 0
 	for _, entry := range entries {
-		if !entry.IsDir() || analyzed >= 20 {
+		if analyzed >= 20 {
+			break
+		}
+		if !entry.IsDir() || isIgnoredName(entry.Name()) {
 			continue
 		}
 
@@ -60,15 +65,12 @@ func (d *Detector) Detect(destPath string) Pattern {
 		}
 	}
 
-	// Return the most common pattern
-	if len(patterns) == 0 {
-		return PatternAuthorTitle
-	}
-
-	maxVotes := 0
+	// Return the most common pattern. Ties are broken in a fixed order (the
+	// default first) so the result does not depend on map iteration order.
 	detectedPattern := PatternAuthorTitle
-	for pattern, votes := range patterns {
-		if votes > maxVotes {
+	maxVotes := 0
+	for _, pattern := range []Pattern{PatternAuthorTitle, PatternAuthorSeriesTitle, PatternTitle, PatternSeriesTitle} {
+		if votes := patterns[pattern]; votes > maxVotes {
 			maxVotes = votes
 			detectedPattern = pattern
 		}
@@ -77,7 +79,9 @@ func (d *Detector) Detect(destPath string) Pattern {
 	return detectedPattern
 }
 
-// analyzeAuthorFolder examines a folder to determine its pattern
+// analyzeAuthorFolder examines a folder to determine its pattern. Disc
+// sub-folders ("CD1", "Disc 2"...) belong to the book folder that holds them,
+// and hidden/system folders are ignored.
 func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	entries, err := os.ReadDir(authorPath)
 	if err != nil {
@@ -87,7 +91,7 @@ func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	// Check if there are subdirectories
 	var subdirs []string
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() && !isIgnoredName(entry.Name()) && !isDiscDir(entry.Name()) {
 			subdirs = append(subdirs, entry.Name())
 		}
 	}
@@ -112,11 +116,19 @@ func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	hasAudio := false
 
 	for _, entry := range entries {
-		if entry.IsDir() {
-			hasSubdirs = true
+		name := entry.Name()
+		if isIgnoredName(name) {
+			continue
 		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		if audioExtensions[ext] {
+		if entry.IsDir() {
+			if isDiscDir(name) {
+				hasAudio = hasAudio || d.hasAudioFiles(filepath.Join(firstSubdir, name))
+			} else {
+				hasSubdirs = true
+			}
+			continue
+		}
+		if isAudioFile(name) {
 			hasAudio = true
 		}
 	}
@@ -124,15 +136,14 @@ func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	if hasSubdirs && !hasAudio {
 		// Series folder pattern: author/series/title
 		return PatternAuthorSeriesTitle
-	} else if hasAudio {
-		// Title folder pattern: author/title
-		return PatternAuthorTitle
 	}
 
+	// Title folder pattern: author/title
 	return PatternAuthorTitle
 }
 
-// hasAudioFiles checks if a directory contains audio files
+// hasAudioFiles checks if a directory contains audio files, directly or in
+// disc sub-folders
 func (d *Detector) hasAudioFiles(dirPath string) bool {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
@@ -140,11 +151,17 @@ func (d *Detector) hasAudioFiles(dirPath string) bool {
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() {
+		name := entry.Name()
+		if isIgnoredName(name) {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		if audioExtensions[ext] {
+		if entry.IsDir() {
+			if isDiscDir(name) && d.hasAudioFiles(filepath.Join(dirPath, name)) {
+				return true
+			}
+			continue
+		}
+		if isAudioFile(name) {
 			return true
 		}
 	}
@@ -187,41 +204,86 @@ func (d *Detector) BuildPath(pattern Pattern, metadata *models.BookMetadata) str
 	}
 }
 
-// sanitizePath removes or replaces characters that are invalid in filesystem paths
+// maxNameBytes caps a sanitized folder name. Most filesystems reject names
+// over 255 bytes; the margin leaves room for normalization (HFS+ stores
+// decomposed accents, which are longer) and encrypted filesystems.
+const maxNameBytes = 200
+
+// windowsReserved are device names Windows refuses as file or folder names,
+// with or without an extension ("CON", "nul.txt"), in any case.
+var windowsReserved = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM0": true, "COM1": true, "COM2": true, "COM3": true, "COM4": true,
+	"COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"COM¹": true, "COM²": true, "COM³": true,
+	"LPT0": true, "LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true,
+	"LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+	"LPT¹": true, "LPT²": true, "LPT³": true,
+}
+
+// sanitizePath turns a metadata value (author, series, title) into a single
+// folder name that is valid on every common filesystem, so a library built on
+// one OS stays usable from another (e.g. a NAS shared with Windows):
+//   - separators / and \ and ':' become '-', and * ? " < > | are removed, so
+//     a value can never add path levels or escape the destination;
+//   - control characters (newlines, tabs, NUL...) become spaces;
+//   - leading/trailing spaces and dots are trimmed (no hidden folders, and
+//     Windows strips them);
+//   - Windows reserved device names get a '_' suffix ("CON" -> "CON_");
+//   - the name is truncated to maxNameBytes on a UTF-8 boundary.
+//
+// An empty result becomes "Unknown".
 func sanitizePath(s string) string {
-	if s == "" {
-		return "Unknown"
-	}
-
-	// Replace problematic characters
-	replacements := map[rune]string{
-		'/':  "-",
-		'\\': "-",
-		':':  "-",
-		'*':  "",
-		'?':  "",
-		'"':  "",
-		'<':  "",
-		'>':  "",
-		'|':  "",
-	}
-
 	var result strings.Builder
 	for _, r := range s {
-		if replacement, ok := replacements[r]; ok {
-			result.WriteString(replacement)
-		} else {
+		switch {
+		case r == '/' || r == '\\' || r == ':':
+			result.WriteByte('-')
+		case strings.ContainsRune(`*?"<>|`, r):
+			// dropped
+		case unicode.IsControl(r):
+			result.WriteByte(' ')
+		default:
 			result.WriteRune(r)
 		}
 	}
 
-	// Trim spaces and dots from the ends
-	cleaned := strings.TrimSpace(result.String())
-	cleaned = strings.Trim(cleaned, ".")
+	cleaned := trimSpacesAndDots(result.String())
+	if len(cleaned) > maxNameBytes {
+		cleaned = trimSpacesAndDots(truncateUTF8(cleaned, maxNameBytes))
+	}
 
 	if cleaned == "" {
 		return "Unknown"
 	}
 
+	// Windows checks the part before the first dot, ignoring trailing spaces.
+	stem, rest, hasExt := strings.Cut(cleaned, ".")
+	if windowsReserved[strings.ToUpper(strings.TrimRightFunc(stem, unicode.IsSpace))] {
+		cleaned = stem + "_"
+		if hasExt {
+			cleaned += "." + rest
+		}
+	}
+
 	return cleaned
+}
+
+// trimSpacesAndDots removes leading and trailing whitespace and dots, in any
+// interleaving (". Title ." -> "Title").
+func trimSpacesAndDots(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return r == '.' || unicode.IsSpace(r)
+	})
+}
+
+// truncateUTF8 shortens s to at most n bytes without splitting a character.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

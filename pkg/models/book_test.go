@@ -31,6 +31,21 @@ func TestBookMetadata_PrimaryAuthor(t *testing.T) {
 			authors:  nil,
 			expected: UnknownAuthor,
 		},
+		{
+			name:     "skips blank authors",
+			authors:  []string{"", "   ", "Real Author"},
+			expected: "Real Author",
+		},
+		{
+			name:     "returns UnknownAuthor when every author is blank",
+			authors:  []string{"", " \t"},
+			expected: UnknownAuthor,
+		},
+		{
+			name:     "trims surrounding whitespace",
+			authors:  []string{"  Padded Author\n"},
+			expected: "Padded Author",
+		},
 	}
 
 	for _, tt := range tests {
@@ -69,6 +84,11 @@ func TestBookMetadata_PrimaryNarrator(t *testing.T) {
 			name:      "returns empty string when narrators is nil",
 			narrators: nil,
 			expected:  "",
+		},
+		{
+			name:      "skips blank narrators",
+			narrators: []string{" ", "Real Narrator "},
+			expected:  "Real Narrator",
 		},
 	}
 
