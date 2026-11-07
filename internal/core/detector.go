@@ -48,7 +48,10 @@ func (d *Detector) Detect(destPath string) Pattern {
 	// Analyze up to 20 directories to determine pattern
 	analyzed := 0
 	for _, entry := range entries {
-		if !entry.IsDir() || analyzed >= 20 {
+		if analyzed >= 20 {
+			break
+		}
+		if !entry.IsDir() || isIgnoredName(entry.Name()) {
 			continue
 		}
 
@@ -60,15 +63,12 @@ func (d *Detector) Detect(destPath string) Pattern {
 		}
 	}
 
-	// Return the most common pattern
-	if len(patterns) == 0 {
-		return PatternAuthorTitle
-	}
-
-	maxVotes := 0
+	// Return the most common pattern. Ties are broken in a fixed order (the
+	// default first) so the result does not depend on map iteration order.
 	detectedPattern := PatternAuthorTitle
-	for pattern, votes := range patterns {
-		if votes > maxVotes {
+	maxVotes := 0
+	for _, pattern := range []Pattern{PatternAuthorTitle, PatternAuthorSeriesTitle, PatternTitle, PatternSeriesTitle} {
+		if votes := patterns[pattern]; votes > maxVotes {
 			maxVotes = votes
 			detectedPattern = pattern
 		}
@@ -77,7 +77,9 @@ func (d *Detector) Detect(destPath string) Pattern {
 	return detectedPattern
 }
 
-// analyzeAuthorFolder examines a folder to determine its pattern
+// analyzeAuthorFolder examines a folder to determine its pattern. Disc
+// sub-folders ("CD1", "Disc 2"...) belong to the book folder that holds them,
+// and hidden/system folders are ignored.
 func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	entries, err := os.ReadDir(authorPath)
 	if err != nil {
@@ -87,7 +89,7 @@ func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	// Check if there are subdirectories
 	var subdirs []string
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() && !isIgnoredName(entry.Name()) && !isDiscDir(entry.Name()) {
 			subdirs = append(subdirs, entry.Name())
 		}
 	}
@@ -112,11 +114,19 @@ func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	hasAudio := false
 
 	for _, entry := range entries {
-		if entry.IsDir() {
-			hasSubdirs = true
+		name := entry.Name()
+		if isIgnoredName(name) {
+			continue
 		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		if audioExtensions[ext] {
+		if entry.IsDir() {
+			if isDiscDir(name) {
+				hasAudio = hasAudio || d.hasAudioFiles(filepath.Join(firstSubdir, name))
+			} else {
+				hasSubdirs = true
+			}
+			continue
+		}
+		if isAudioFile(name) {
 			hasAudio = true
 		}
 	}
@@ -124,15 +134,14 @@ func (d *Detector) analyzeAuthorFolder(authorPath string) Pattern {
 	if hasSubdirs && !hasAudio {
 		// Series folder pattern: author/series/title
 		return PatternAuthorSeriesTitle
-	} else if hasAudio {
-		// Title folder pattern: author/title
-		return PatternAuthorTitle
 	}
 
+	// Title folder pattern: author/title
 	return PatternAuthorTitle
 }
 
-// hasAudioFiles checks if a directory contains audio files
+// hasAudioFiles checks if a directory contains audio files, directly or in
+// disc sub-folders
 func (d *Detector) hasAudioFiles(dirPath string) bool {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
@@ -140,11 +149,17 @@ func (d *Detector) hasAudioFiles(dirPath string) bool {
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() {
+		name := entry.Name()
+		if isIgnoredName(name) {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		if audioExtensions[ext] {
+		if entry.IsDir() {
+			if isDiscDir(name) && d.hasAudioFiles(filepath.Join(dirPath, name)) {
+				return true
+			}
+			continue
+		}
+		if isAudioFile(name) {
 			return true
 		}
 	}
