@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"audiosort/internal/config"
+	"audiosort/pkg/models"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
@@ -260,5 +262,30 @@ func TestTextInputsUseBackgroundNeutralStyles(t *testing.T) {
 		if s.Focused.Placeholder.GetForeground() != lipgloss.Color("240") {
 			t.Errorf("%s input: placeholder should stay ANSI 240", name)
 		}
+	}
+}
+
+// Sidecar files that could not be written are warnings, not errors: the done
+// screen must show them, with the book and the reason, next to the counts.
+func TestScanDoneShowsWarnings(t *testing.T) {
+	m := NewScanModel(t.TempDir(), config.DefaultConfig(), nil)
+	defer m.cancel()
+
+	book := &models.Audiobook{Path: "/library/Dune", Status: models.StatusDone}
+	warned := models.Result{Audiobook: book, Warnings: []error{errors.New("failed to download cover: HTTP 404")}}
+	sv, _ := m.SetSize(100, 40).Update(processCompleteMsg{summary: &models.Summary{
+		Total: 1, Processed: 1, Warnings: 1, Warned: []models.Result{warned},
+	}})
+	view := sv.View()
+	for _, want := range []string{"Warnings:  1", "Warning Details", "Dune", "failed to download cover: HTTP 404"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("done view should contain %q:\n%s", want, view)
+		}
+	}
+
+	// Without warnings the summary keeps its usual lines only.
+	sv, _ = m.SetSize(100, 40).Update(processCompleteMsg{summary: &models.Summary{Total: 1, Processed: 1}})
+	if view := sv.View(); strings.Contains(view, "Warning") {
+		t.Errorf("done view without warnings should not mention them:\n%s", view)
 	}
 }

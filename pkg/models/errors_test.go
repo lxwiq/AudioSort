@@ -89,6 +89,15 @@ func TestSummary_String(t *testing.T) {
 			},
 			expected: "[OK] 1 processed | [-] 0 skipped | [ERR] 0 errors",
 		},
+		{
+			name: "mentions warnings when there are some",
+			summary: Summary{
+				Total:     2,
+				Processed: 2,
+				Warnings:  3,
+			},
+			expected: "[OK] 2 processed | [-] 0 skipped | [ERR] 0 errors | [WARN] 3 warnings",
+		},
 	}
 
 	for _, tt := range tests {

@@ -505,6 +505,9 @@ func (m ScanModel) viewDone() string {
 		summaryLines = append(summaryLines, SuccessStyle.Render(fmt.Sprintf("%s Processed: %d", IconCheck, m.summary.Processed)))
 		summaryLines = append(summaryLines, WarningStyle.Render(fmt.Sprintf("! Skipped:   %d", m.summary.Skipped)))
 		summaryLines = append(summaryLines, ErrorMsgStyle.Render(fmt.Sprintf("%s Errors:    %d", IconCross, m.summary.Errors)))
+		if m.summary.Warnings > 0 {
+			summaryLines = append(summaryLines, WarningStyle.Render(fmt.Sprintf("! Warnings:  %d", m.summary.Warnings)))
+		}
 		summaryLines = append(summaryLines, "")
 		summaryLines = append(summaryLines, DimStyle.Render(fmt.Sprintf("Total: %d in %s", m.summary.Total, m.summary.Duration.Round(1e9).String())))
 
@@ -513,31 +516,14 @@ func (m ScanModel) viewDone() string {
 
 		// Show error details if any
 		if len(m.summary.Failures) > 0 {
-			sections = append(sections, "")
-			sections = append(sections, TitleStyle.Render("Error Details"))
-			sections = append(sections, "")
+			sections = append(sections, m.renderResultDetails("Error Details", m.summary.Failures,
+				ErrorMsgStyle, IconCross, "errors", func(r models.Result) []error { return []error{r.Error} })...)
+		}
 
-			maxErrors := 10 // Limit to avoid overflow
-			for i, failure := range m.summary.Failures {
-				if i >= maxErrors {
-					remaining := len(m.summary.Failures) - maxErrors
-					sections = append(sections, DimStyle.Render(fmt.Sprintf("  ... and %d more errors", remaining)))
-					break
-				}
-
-				bookName := "Unknown"
-				if failure.Audiobook != nil && failure.Audiobook.Path != "" {
-					bookName = filepath.Base(failure.Audiobook.Path)
-				}
-
-				errMsg := "Unknown error"
-				if failure.Error != nil {
-					errMsg = failure.Error.Error()
-				}
-
-				sections = append(sections, ErrorMsgStyle.Render(fmt.Sprintf("  %s %s", IconCross, bookName)))
-				sections = append(sections, DimStyle.Render(fmt.Sprintf("    %s", truncate(errMsg, m.width-10))))
-			}
+		// Then the books whose sidecar files could not all be written.
+		if len(m.summary.Warned) > 0 {
+			sections = append(sections, m.renderResultDetails("Warning Details", m.summary.Warned,
+				WarningStyle, "!", "books with warnings", func(r models.Result) []error { return r.Warnings })...)
 		}
 	}
 
@@ -547,6 +533,40 @@ func (m ScanModel) viewDone() string {
 	return AppStyle.Width(m.width).Height(m.height).Render(
 		lipgloss.JoinVertical(lipgloss.Left, sections...),
 	)
+}
+
+// maxResultDetails bounds how many books a details section of the done
+// screen lists, to avoid overflowing it.
+const maxResultDetails = 10
+
+// renderResultDetails renders a titled list of books with, under each one,
+// the messages that problems returns for it. Past maxResultDetails books the
+// rest are counted in a final "... and N more <more>" line.
+func (m ScanModel) renderResultDetails(title string, results []models.Result, style lipgloss.Style,
+	icon, more string, problems func(models.Result) []error) []string {
+	lines := []string{"", TitleStyle.Render(title), ""}
+	for i, result := range results {
+		if i >= maxResultDetails {
+			remaining := len(results) - maxResultDetails
+			lines = append(lines, DimStyle.Render(fmt.Sprintf("  ... and %d more %s", remaining, more)))
+			break
+		}
+
+		bookName := "Unknown"
+		if result.Audiobook != nil && result.Audiobook.Path != "" {
+			bookName = filepath.Base(result.Audiobook.Path)
+		}
+		lines = append(lines, style.Render(fmt.Sprintf("  %s %s", icon, bookName)))
+
+		for _, err := range problems(result) {
+			msg := "Unknown error"
+			if err != nil {
+				msg = err.Error()
+			}
+			lines = append(lines, DimStyle.Render(fmt.Sprintf("    %s", truncate(msg, m.width-10))))
+		}
+	}
+	return lines
 }
 
 func (m ScanModel) viewHelp() string {

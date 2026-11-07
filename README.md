@@ -211,6 +211,10 @@ The cover is saved with the extension matching its real format (detected from th
 Downloads get at most 30 seconds, are limited to 10 MiB, and anything that is not a JPEG, PNG,
 GIF or WebP image is rejected.
 
+A sidecar file that cannot be written (a failed cover download, a read-only folder...) does not
+fail the book, whose audio files are already in place: it is reported as a warning, with the reason,
+in the processing summary.
+
 `metadata.json` is a single object with these keys, always in this order:
 
 ```json

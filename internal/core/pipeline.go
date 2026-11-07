@@ -105,15 +105,7 @@ func (p *Pipeline) ProcessBooks(ctx context.Context, books []models.Audiobook, p
 	summary := &models.Summary{}
 	done := 0
 	for result := range results {
-		summary.Total++
-		if result.Error != nil {
-			summary.Errors++
-			summary.Failures = append(summary.Failures, result)
-		} else if result.Audiobook != nil && result.Audiobook.Status == models.StatusSkipped {
-			summary.Skipped++
-		} else {
-			summary.Processed++
-		}
+		tally(summary, result)
 
 		done++
 		if progress != nil {
@@ -261,12 +253,14 @@ func (p *Pipeline) processOne(ctx context.Context, book *models.Audiobook) model
 		// Stage 3: Write additional outputs (metadata files, covers, etc.),
 		// only for books that were actually placed: a skipped book's
 		// destination belongs to an existing book and must not be touched.
+		// A sidecar that cannot be written does not fail the book (its audio
+		// files are in place): it is reported as a warning and the remaining
+		// writers still run.
 		if len(p.writers) > 0 && book.Status == models.StatusDone {
 			destPath := p.detector.BuildPath(p.organizer.pattern, book.Metadata)
 			for _, writer := range p.writers {
 				if err := writer.Write(ctx, book, destPath); err != nil {
-					// Continue processing even if a writer fails
-					continue
+					result.Warnings = append(result.Warnings, err)
 				}
 			}
 		}
@@ -286,21 +280,28 @@ func (p *Pipeline) processOne(ctx context.Context, book *models.Audiobook) model
 // collectResults aggregates processing results into a summary
 func (p *Pipeline) collectResults(results <-chan models.Result) *models.Summary {
 	summary := &models.Summary{}
-
 	for result := range results {
-		summary.Total++
-
-		if result.Error != nil {
-			summary.Errors++
-			summary.Failures = append(summary.Failures, result)
-		} else if result.Audiobook != nil && result.Audiobook.Status == models.StatusSkipped {
-			summary.Skipped++
-		} else {
-			summary.Processed++
-		}
+		tally(summary, result)
 	}
-
 	return summary
+}
+
+// tally adds one book's result to the summary.
+func tally(summary *models.Summary, result models.Result) {
+	summary.Total++
+	switch {
+	case result.Error != nil:
+		summary.Errors++
+		summary.Failures = append(summary.Failures, result)
+	case result.Audiobook != nil && result.Audiobook.Status == models.StatusSkipped:
+		summary.Skipped++
+	default:
+		summary.Processed++
+	}
+	if len(result.Warnings) > 0 {
+		summary.Warnings += len(result.Warnings)
+		summary.Warned = append(summary.Warned, result)
+	}
 }
 
 // inferQuery generates a search query from an audiobook's embedded tags when

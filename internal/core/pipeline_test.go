@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"audiosort/internal/metadata"
 	"audiosort/pkg/models"
 )
 
@@ -39,6 +41,71 @@ func booksWithMetadata(t *testing.T, src string, n int) []models.Audiobook {
 		books = append(books, *book)
 	}
 	return books
+}
+
+// failingWriter is a Writer that always fails with err.
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write(context.Context, *models.Audiobook, string) error { return w.err }
+
+// A sidecar that cannot be written must not fail the book (its audio files
+// were placed), but it must not be invisible either: it is reported as a
+// warning on the book's result and in the summary.
+func TestProcessBooks_WriterErrorsAreWarnings(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	books := booksWithMetadata(t, src, 2)
+
+	opfErr := errors.New("failed to write OPF file: disk full")
+	coverErr := errors.New("failed to download cover: HTTP 404")
+	ok := &recordingWriter{}
+	p := NewPipeline(PipelineOptions{
+		DestPath: dest, Pattern: PatternAuthorTitle, Workers: 2,
+		Writers: []Writer{failingWriter{opfErr}, ok, failingWriter{coverErr}},
+	})
+	summary := p.ProcessBooks(context.Background(), books, nil)
+
+	if summary.Processed != 2 || summary.Errors != 0 || len(summary.Failures) != 0 {
+		t.Fatalf("summary = %+v, want both books processed without errors", *summary)
+	}
+	if got := ok.calls.Load(); got != 2 {
+		t.Errorf("a failing writer must not stop the next ones: ok writer called %d times, want 2", got)
+	}
+	if summary.Warnings != 4 || len(summary.Warned) != 2 {
+		t.Fatalf("summary has %d warnings over %d books, want 4 over 2", summary.Warnings, len(summary.Warned))
+	}
+	for _, r := range summary.Warned {
+		if r.Error != nil || r.Audiobook == nil || r.Audiobook.Status != models.StatusDone {
+			t.Errorf("a book with warnings must still be done without error, got %+v", r)
+		}
+		if len(r.Warnings) != 2 || !errors.Is(r.Warnings[0], opfErr) || !errors.Is(r.Warnings[1], coverErr) {
+			t.Errorf("warnings of %s = %v, want [%v %v]", r.Audiobook.Path, r.Warnings, opfErr, coverErr)
+		}
+	}
+	assertContent(t, filepath.Join(dest, "Author", "Title 000", "01.mp3"), "audio 0")
+
+	// Run (the scan-everything path) reports them the same way.
+	src2, dest2 := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(src2, "Some Book", "01.mp3"), "x")
+	p = NewPipeline(PipelineOptions{DestPath: dest2, Pattern: PatternAuthorTitle, Workers: 1,
+		Fetcher: metadata.NewFetcher([]metadata.MetadataSource{staticSource{}}, nil),
+		Writers: []Writer{failingWriter{opfErr}}})
+	summary, err := p.Run(context.Background(), src2)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Processed != 1 || summary.Warnings != 1 || len(summary.Warned) != 1 {
+		t.Fatalf("Run summary = %+v, want 1 processed with 1 warning", *summary)
+	}
+}
+
+// staticSource is a metadata source that answers every query with one book.
+type staticSource struct{}
+
+func (staticSource) Name() string         { return "static" }
+func (staticSource) Priority() int        { return 0 }
+func (staticSource) Supports(string) bool { return true }
+func (staticSource) Search(_ context.Context, query string) ([]models.BookMetadata, error) {
+	return []models.BookMetadata{{Title: query, Authors: []string{"Author"}}}, nil
 }
 
 func TestNewPipeline_WorkerBounds(t *testing.T) {
