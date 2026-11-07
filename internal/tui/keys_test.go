@@ -210,6 +210,32 @@ func TestScanNavigationStaysInBounds(t *testing.T) {
 	}
 }
 
+func TestScanSelectAllToggle(t *testing.T) {
+	m := readyScan(t, 3)
+
+	// Everything is selected after a scan: 'a' deselects all...
+	sv, _ := m.Update(key("a"))
+	if n := sv.(ScanModel).selectedCount(); n != 0 {
+		t.Fatalf("'a' with everything selected should deselect all, got %d selected", n)
+	}
+	// ...and a second 'a' selects all again.
+	sv, _ = sv.Update(key("a"))
+	if n := sv.(ScanModel).selectedCount(); n != 3 {
+		t.Fatalf("'a' with nothing selected should select all, got %d selected", n)
+	}
+
+	// Partial selection: toggling one book off leaves a false entry in the
+	// selection map, which must not count as selected. 'a' selects all.
+	sv, _ = sv.Update(key("space"))
+	if n := sv.(ScanModel).selectedCount(); n != 2 {
+		t.Fatalf("space should leave 2 of 3 selected, got %d", n)
+	}
+	sv, _ = sv.Update(key("a"))
+	if n := sv.(ScanModel).selectedCount(); n != 3 {
+		t.Fatalf("'a' with a partial selection should select all, got %d selected", n)
+	}
+}
+
 func TestScanSkipMarksSelectedBooks(t *testing.T) {
 	m := readyScan(t, 3)
 	sv, _ := m.Update(key("space")) // deselect book 0

@@ -240,7 +240,9 @@ func (m ScanModel) handleReadyKeys(msg tea.KeyPressMsg) (subView, tea.Cmd) {
 	case "space":
 		m.selected[m.cursor] = !m.selected[m.cursor]
 	case "a":
-		allSelected := len(m.selected) == len(m.books)
+		// Count true entries: toggling a book off leaves a false entry in the
+		// map, so len(m.selected) would wrongly report "all selected".
+		allSelected := m.selectedCount() == len(m.books)
 		m.selected = make(map[int]bool)
 		if !allSelected {
 			for i := range m.books {
