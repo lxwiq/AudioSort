@@ -24,7 +24,7 @@ type Writer interface {
 
 // NewWriters creates writers based on format preset
 func NewWriters(format Format, basePath string) []Writer {
-	client := &http.Client{}
+	client := &http.Client{Timeout: DefaultCoverTimeout}
 
 	switch format {
 	case FormatAudiobookShelf:

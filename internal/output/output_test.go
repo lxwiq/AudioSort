@@ -165,10 +165,14 @@ func TestOPFWriter_Write_CreatesFile(t *testing.T) {
 		t.Error("OPF should start with XML declaration")
 	}
 
-	// Verify key content
+	// Verify key content. Each author is its own dc:creator with the "aut"
+	// role (AudiobookShelf ignores role-less creators and a joined
+	// "A, B" string would be read as a single author).
 	expectations := []string{
 		"Test Book",
-		"Test Author, Second Author",
+		`<dc:creator opf:role="aut">Test Author</dc:creator>`,
+		`<dc:creator opf:role="aut">Second Author</dc:creator>`,
+		`<dc:creator opf:role="nrt">Test Narrator</dc:creator>`,
 		"Test Publisher",
 		"2023",
 		"en",
@@ -355,7 +359,7 @@ func TestOPFPackage_XMLMarshaling(t *testing.T) {
 		Metadata: OPFMetadata{
 			XmlnsDC:   "http://purl.org/dc/elements/1.1/",
 			Title:     "Test Title",
-			Creator:   "Test Author",
+			Creators:  []OPFCreator{{Role: "aut", Name: "Test Author"}},
 			Language:  "en",
 			Publisher: "Test Publisher",
 			Date:      "2023",
