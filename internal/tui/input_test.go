@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"audiosort/internal/config"
+	"audiosort/pkg/models"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -50,6 +53,46 @@ func TestPathInputTabAutocompletesDirectory(t *testing.T) {
 	want := filepath.Join(root, "audiobooks") + string(filepath.Separator)
 	if got := sv.(PathInputModel).input.Value(); got != want {
 		t.Fatalf("tab should complete to the matching directory %q, got %q", want, got)
+	}
+}
+
+// A path ending with a separator lists that directory, in the config editor as
+// in the scan screen: the editor used to look for the directory's own name
+// inside it, so a second tab never went further down.
+func TestTabAfterSeparatorCompletesInsideDirectory(t *testing.T) {
+	sep := string(filepath.Separator)
+	library := filepath.Join(t.TempDir(), "library")
+	if err := os.MkdirAll(filepath.Join(library, "audiobooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(library, "audiobooks") + sep
+
+	sv, _ := NewPathInputModel("Scan", "", library+sep).Update(key("tab"))
+	if got := sv.(PathInputModel).input.Value(); got != want {
+		t.Errorf("scan path: tab gave %q, want %q", got, want)
+	}
+	m, _ := NewTextModal("Default Output", "Edit", library+sep, true).Update(key("tab"))
+	if got := m.textInput.Value(); got != want {
+		t.Errorf("config editor: tab gave %q, want %q", got, want)
+	}
+}
+
+// Only "~" and "~/..." are the user's own home: "~alice/books" used to become
+// "<home>/alice/books".
+func TestExpandHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
+	for in, want := range map[string]string{
+		"~":            home,
+		"~/books":      filepath.Join(home, "books"),
+		"~alice/books": "~alice/books",
+		"/srv/books":   "/srv/books",
+		"":             "",
+	} {
+		if got := expandHome(in); got != want {
+			t.Errorf("expandHome(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -161,6 +204,23 @@ func TestSearchEnterStartsSearchAndTabResets(t *testing.T) {
 	sm = sv.(SearchModel)
 	if sm.searched || !sm.input.Focused() {
 		t.Fatal("tab on the results screen should return to a focused query input")
+	}
+}
+
+// An error belongs to the search that failed: it used to stay on screen, in
+// place of the results, for every later search.
+func TestSearchErrorIsClearedByTheNextSearch(t *testing.T) {
+	sv := NewSearchModel(config.DefaultConfig(), "dune").SetSize(100, 40)
+	sv, _ = sv.Update(searchResultsMsg{err: errors.New("source is down")})
+	if !strings.Contains(sv.View(), "source is down") {
+		t.Fatal("a failed search should show its error")
+	}
+
+	sv, _ = sv.Update(key("tab"))
+	sv, _ = sv.Update(key("enter"))
+	sv, _ = sv.Update(searchResultsMsg{results: []models.BookMetadata{{Title: "Dune"}}})
+	if view := sv.View(); strings.Contains(view, "source is down") || !strings.Contains(view, "Found 1 results") {
+		t.Errorf("the next search should show its results, got:\n%s", view)
 	}
 }
 

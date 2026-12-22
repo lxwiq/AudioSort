@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"audiosort/internal/cache"
 	"audiosort/internal/config"
 	"audiosort/internal/output"
 	"audiosort/pkg/models"
@@ -191,7 +189,11 @@ func TestAudibleRegionNormalizesTags(t *testing.T) {
 		{"en_AU", "com.au"},
 		{"en", "com"},
 		{"en_US", "com"},
-		{"pt_BR", "com"},
+		{"en_CA", "ca"},
+		{"en-IN", "in"},
+		{"pt_BR", "com.br"},
+		{"pt", "com.br"},
+		{"nl", "com"},
 		{"", "com"},
 	}
 	for _, tt := range tests {
@@ -264,7 +266,7 @@ func TestBuildPipelineSidecarsHonourSkipExisting(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.Outputs = []string{"opf", "cover"}
 		cfg.SkipExisting = skip
-		p := BuildPipeline(cfg, src, dest, nil, false)
+		p := BuildPipeline(cfg, dest, nil, false)
 		summary := p.ProcessBooks(context.Background(), []models.Audiobook{*book}, nil)
 		if summary.Processed != 1 {
 			t.Fatalf("skip_existing=%v: summary = %+v, want 1 processed (failures: %v)", skip, *summary, summary.Failures)
@@ -286,37 +288,5 @@ func TestBuildPipelineSidecarsHonourSkipExisting(t *testing.T) {
 				t.Errorf("skip_existing=false should replace the sidecars, got cover %q, opf %q", cover, opf)
 			}
 		}
-	}
-}
-
-// The cache is optional, but a cache that cannot be opened must be reported
-// (here: locked by another process), not silently dropped.
-func TestBuildFetcherFromConfigReportsCacheErrors(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
-	cfg := config.DefaultConfig()
-
-	held, err := cache.NewStore(config.CachePath())
-	if err != nil {
-		t.Fatalf("NewStore() error = %v", err)
-	}
-	fetcher, store, err := BuildFetcherFromConfig(cfg)
-	if !errors.Is(err, cache.ErrLocked) {
-		t.Errorf("a locked cache should be reported with cache.ErrLocked, got %v", err)
-	}
-	if fetcher == nil || store != nil {
-		t.Errorf("without a cache the fetcher must still be built and the store be nil, got fetcher=%v store=%v", fetcher, store)
-	}
-	if err := held.Close(); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
-
-	fetcher, store, err = BuildFetcherFromConfig(cfg)
-	if err != nil || fetcher == nil || store == nil {
-		t.Fatalf("BuildFetcherFromConfig() = %v, %v, %v; want a fetcher and an open store", fetcher, store, err)
-	}
-	if err := store.Close(); err != nil {
-		t.Errorf("Close() error = %v", err)
 	}
 }

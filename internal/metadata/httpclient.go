@@ -107,8 +107,8 @@ func getBody(ctx context.Context, client *http.Client, source, rawURL string) ([
 			return body, nil
 		}
 
-		var statusErr *httpStatusError
-		if !errors.As(err, &statusErr) || !retryableStatus(statusErr.statusCode) || attempt >= attempts {
+		statusErr, ok := errors.AsType[*httpStatusError](err)
+		if !ok || !retryableStatus(statusErr.statusCode) || attempt >= attempts {
 			return nil, err
 		}
 

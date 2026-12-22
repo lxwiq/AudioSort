@@ -64,8 +64,8 @@ func assertUnchanged(t *testing.T, before, after map[string]fsEntry) {
 }
 
 // TestDryRun_MakesNoFilesystemWrites runs the whole pipeline in dry-run mode
-// (both entry points, move and copy, existing and missing destination, with
-// sidecar writers configured) and checks that the source and destination
+// (given and scanned books, move and copy, existing and missing destination,
+// with sidecar writers configured) and checks that the source and destination
 // trees are bit-for-bit identical afterwards and that no writer ran.
 func TestDryRun_MakesNoFilesystemWrites(t *testing.T) {
 	root := t.TempDir()
@@ -91,7 +91,7 @@ func TestDryRun_MakesNoFilesystemWrites(t *testing.T) {
 			before := snapshot(t, root)
 			writer := &recordingWriter{}
 			p := NewPipeline(PipelineOptions{
-				SourcePath: src, DestPath: tc.dest, Workers: 4,
+				DestPath: tc.dest, Workers: 4,
 				CopyMode: tc.copyMode, DryRun: true, Writers: []Writer{writer},
 			})
 
@@ -101,11 +101,9 @@ func TestDryRun_MakesNoFilesystemWrites(t *testing.T) {
 			if summary.Total != len(books) || summary.Errors != 0 {
 				t.Errorf("ProcessBooks summary = %+v", *summary)
 			}
-			summary, err := p.Run(context.Background(), src)
-			if err != nil {
-				t.Errorf("Run() error = %v", err)
-			} else if summary.Total != 4 || summary.Errors != 0 {
-				t.Errorf("Run summary = %+v, want the 4 scanned books", *summary)
+			summary = scanAndProcess(t, context.Background(), p, src)
+			if summary.Total != 4 || summary.Errors != 0 {
+				t.Errorf("scan summary = %+v, want the 4 scanned books", *summary)
 			}
 
 			if got := writer.calls.Load(); got != 0 {

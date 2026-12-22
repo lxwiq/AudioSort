@@ -11,7 +11,6 @@ type scanCompleteMsg struct {
 // processProgressMsg is sent to update processing progress
 type processProgressMsg struct {
 	current int
-	total   int
 }
 
 // processCompleteMsg is sent when all processing is complete

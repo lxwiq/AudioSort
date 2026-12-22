@@ -17,7 +17,9 @@ This command launches an interactive TUI where you can:
 - Reset to defaults
 
 Settings are saved to ~/.config/audiosort/config.yaml, or to the file given
-with --config (which is created on save if it does not exist yet).`,
+with --config (which is created on save if it does not exist yet). The acquire
+section (servers and rules of complete, latest, queue, chapters and relay) is
+kept as it is: edit it in the file.`,
 	Args: cobra.NoArgs,
 	RunE: runConfig,
 }
@@ -27,7 +29,7 @@ func init() {
 }
 
 func runConfig(cmd *cobra.Command, args []string) error {
-	cfg, err := loadConfig(true)
+	cfg, err := loadConfig(cmd.ErrOrStderr(), true)
 	if err != nil {
 		return err
 	}

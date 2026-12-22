@@ -20,6 +20,8 @@ const openLibraryFields = "title,author_name,publisher,first_publish_year,langua
 type OpenLibrary struct {
 	client  *http.Client
 	baseURL string // API root; overridden in tests
+	// language is the preferred one (ISO 639-1), "" for none.
+	language string
 }
 
 // NewOpenLibrary creates a new Open Library metadata source. A nil client
@@ -28,19 +30,32 @@ func NewOpenLibrary(client *http.Client) *OpenLibrary {
 	return &OpenLibrary{client: clientOrDefault(client), baseURL: openLibraryBaseURL}
 }
 
+// WithPreferredLanguage sets the language to report for a work that exists in
+// several (any spelling normalizeLanguage understands). It returns o for
+// chaining.
+func (o *OpenLibrary) WithPreferredLanguage(lang string) *OpenLibrary {
+	o.language = normalizeLanguage(lang)
+	return o
+}
+
+// workLanguage chooses among the languages of all the editions of a work, which
+// come in no order: the preferred one, else the only one. Any other choice would
+// be a guess.
+func (o *OpenLibrary) workLanguage(languages []string) string {
+	for _, l := range languages {
+		if o.language != "" && normalizeLanguage(l) == o.language {
+			return o.language
+		}
+	}
+	if len(languages) == 1 {
+		return normalizeLanguage(languages[0])
+	}
+	return ""
+}
+
 // Name returns the source identifier
 func (o *OpenLibrary) Name() string {
 	return "openlibrary"
-}
-
-// Priority returns the source priority (2 = fallback)
-func (o *OpenLibrary) Priority() int {
-	return 2
-}
-
-// Supports checks if the source supports the given language
-func (o *OpenLibrary) Supports(lang string) bool {
-	return true // Open Library supports all languages
 }
 
 // Search queries Open Library API for metadata
@@ -74,7 +89,7 @@ func (o *OpenLibrary) Search(ctx context.Context, query string) ([]models.BookMe
 			Title:     strings.TrimSpace(doc.Title),
 			Authors:   cleanNames(doc.AuthorName),
 			Publisher: firstNonEmpty(doc.Publisher...),
-			Language:  normalizeLanguage(firstNonEmpty(doc.Language...)),
+			Language:  o.workLanguage(doc.Language),
 			// The isbn list mixes ISBN-10s, ISBN-13s and junk in no order.
 			ISBN:   pickISBN(doc.ISBN...),
 			Source: "openlibrary",

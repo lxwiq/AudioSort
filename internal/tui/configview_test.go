@@ -1,9 +1,14 @@
 package tui
 
 import (
+	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"audiosort/internal/config"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestConfigFieldLabelsMatchModalField guards the join key: every fieldSpec
@@ -52,5 +57,65 @@ func TestConfigCommitPropagatesToSharedPointer(t *testing.T) {
 	m.working.Sources[0] = "mutated"
 	if shared.Sources[0] == "mutated" {
 		t.Fatalf("saved sources must be a copy, not alias the working slice")
+	}
+}
+
+// acquireConfig returns a config whose acquire section, which this screen does
+// not show, has been filled in by hand.
+func acquireConfig() *config.Config {
+	cfg := config.DefaultConfig()
+	cfg.Acquire.AudiobookshelfURL = "https://books.example.com"
+	cfg.Acquire.MinSeeders = 5
+	cfg.Acquire.FeedIndexers = []int{2, 7}
+	cfg.Acquire.Exclude = []string{"B0EXAMPLE1"}
+	return cfg
+}
+
+func TestCloneConfigSharesNothing(t *testing.T) {
+	original := acquireConfig()
+	clone := cloneConfig(original)
+	if !reflect.DeepEqual(clone, original) {
+		t.Fatalf("clone = %+v, want %+v", clone, original)
+	}
+
+	clone.Sources[0] = "mutated"
+	clone.Outputs[0] = "mutated"
+	clone.Acquire.FeedIndexers[0] = 99
+	clone.Acquire.Exclude[0] = "mutated"
+
+	want := acquireConfig()
+	if !reflect.DeepEqual(original, want) {
+		t.Errorf("editing the clone changed the original: %+v, want %+v", original, want)
+	}
+}
+
+func TestConfigResetAndSaveKeepAcquireSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	config.SetPath(path)
+	t.Cleanup(func() { config.SetPath("") })
+
+	shared := acquireConfig()
+	shared.ParallelWorkers = 9
+	m := NewConfigModel(shared)
+
+	var v subView = m
+	v, _ = v.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	if msg := v.(ConfigModel).message; !strings.Contains(msg, "acquire section kept") {
+		t.Errorf("message = %q, want it to say what the reset kept", msg)
+	}
+	v, _ = v.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+	if m := v.(ConfigModel); !m.saved {
+		t.Fatalf("save failed: %s", m.message)
+	}
+
+	loaded, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := config.DefaultConfig().ParallelWorkers; loaded.ParallelWorkers != want {
+		t.Errorf("ParallelWorkers = %d, want the default %d", loaded.ParallelWorkers, want)
+	}
+	if want := acquireConfig().Acquire; !reflect.DeepEqual(loaded.Acquire, want) {
+		t.Errorf("Acquire = %+v, want %+v", loaded.Acquire, want)
 	}
 }

@@ -37,7 +37,7 @@ func metadataSources(cfg *config.Config, client *http.Client) []metadata.Metadat
 }
 
 // buildSources instantiates the named sources. region is the Audible
-// marketplace and language the edition language BookInfo favors.
+// marketplace and language the edition language the other sources favor.
 func buildSources(names []string, client *http.Client, region, language string) []metadata.MetadataSource {
 	var sources []metadata.MetadataSource
 	for _, name := range names {
@@ -47,9 +47,9 @@ func buildSources(names []string, client *http.Client, region, language string) 
 		case "bookinfo":
 			sources = append(sources, metadata.NewBookInfo(client).WithPreferredLanguage(language))
 		case "googlebooks":
-			sources = append(sources, metadata.NewGoogleBooks(client))
+			sources = append(sources, metadata.NewGoogleBooks(client).WithPreferredLanguage(language))
 		case "openlibrary":
-			sources = append(sources, metadata.NewOpenLibrary(client))
+			sources = append(sources, metadata.NewOpenLibrary(client).WithPreferredLanguage(language))
 		}
 	}
 	return sources
@@ -62,7 +62,7 @@ func normalizeLanguageTag(lang string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(lang)), "_", "-")
 }
 
-// editionLanguage is the language whose editions BookInfo favors: the
+// editionLanguage is the language whose editions the sources favor: the
 // language part of preferred_language ("fr_FR" -> "fr"), since editions are
 // tagged with a bare language. "" leaves BookInfo's default (English).
 func editionLanguage(lang string) string {
@@ -71,7 +71,7 @@ func editionLanguage(lang string) string {
 }
 
 // audibleRegion maps a preferred-language hint to the matching Audible TLD.
-// Regions with a marketplace of their own (en-GB, en-AU) are matched first;
+// Regions with a marketplace of their own (en-GB, en-CA...) are matched first;
 // any other tag uses its language's marketplace ("de-AT" -> "de").
 func audibleRegion(lang string) string {
 	tag := normalizeLanguageTag(lang)
@@ -80,6 +80,10 @@ func audibleRegion(lang string) string {
 		return "co.uk"
 	case "en-au":
 		return "com.au"
+	case "en-ca":
+		return "ca"
+	case "en-in":
+		return "in"
 	}
 
 	primary, _, _ := strings.Cut(tag, "-")
@@ -94,6 +98,8 @@ func audibleRegion(lang string) string {
 		return "it"
 	case "ja", "jp", "japanese":
 		return "co.jp"
+	case "pt", "portuguese":
+		return "com.br"
 	default:
 		return "com"
 	}
@@ -105,35 +111,17 @@ func BuildFetcher(cfg *config.Config, store *cache.Store) *metadata.Fetcher {
 	return metadata.NewFetcher(MetadataSources(cfg), store)
 }
 
-// BuildFetcherFromConfig is a convenience wrapper for callers that do not yet
-// hold a cache handle: it opens the shared on-disk cache and returns it so the
-// caller can reuse the single handle (bbolt takes an exclusive file lock) and
-// Close it when done.
-//
-// The cache is optional: when it cannot be opened the fetcher is still
-// returned and works without it, the store is nil, and cacheErr says why so
-// the caller can tell the user (it wraps cache.ErrLocked when another
-// audiosort process holds the database).
-func BuildFetcherFromConfig(cfg *config.Config) (fetcher *metadata.Fetcher, store *cache.Store, cacheErr error) {
-	store, cacheErr = cache.NewStore(config.CachePath())
-	if cacheErr != nil {
-		store = nil
-	}
-	return BuildFetcher(cfg, store), store, cacheErr
-}
-
-// BuildPipeline builds a processing pipeline for the given source/destination
+// BuildPipeline builds a processing pipeline for the given destination
 // using the supplied fetcher. dryRun runs the pipeline without touching files.
-func BuildPipeline(cfg *config.Config, sourcePath, destPath string, fetcher *metadata.Fetcher, dryRun bool) *Pipeline {
+func BuildPipeline(cfg *config.Config, destPath string, fetcher *metadata.Fetcher, dryRun bool) *Pipeline {
 	return NewPipeline(PipelineOptions{
-		SourcePath: sourcePath,
-		DestPath:   destPath,
-		Workers:    cfg.ParallelWorkers,
-		CopyMode:   cfg.CopyMode,
-		SkipExist:  cfg.SkipExisting,
-		DryRun:     dryRun,
-		Fetcher:    fetcher,
-		Writers:    buildWriters(cfg.Outputs, destPath, cfg.SkipExisting),
+		DestPath:  destPath,
+		Workers:   cfg.ParallelWorkers,
+		CopyMode:  cfg.CopyMode,
+		SkipExist: cfg.SkipExisting,
+		DryRun:    dryRun,
+		Fetcher:   fetcher,
+		Writers:   buildWriters(cfg.Outputs, destPath, cfg.SkipExisting),
 	})
 }
 

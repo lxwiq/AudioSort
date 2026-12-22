@@ -82,12 +82,7 @@ func validISBN10(s string) bool {
 }
 
 func validISBN13(s string) bool {
-	for i := 0; i < 13; i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return isbn13CheckDigit(s[:12]) == int(s[12]-'0')
+	return isASCIIDigits(s) && isbn13CheckDigit(s[:12]) == int(s[12]-'0')
 }
 
 // isbn13CheckDigit computes the check digit for the first 12 digits of s.

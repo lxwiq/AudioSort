@@ -42,6 +42,6 @@ func listenProgress(ch <-chan core.ProgressUpdate) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		return processProgressMsg{current: update.Done, total: update.Total}
+		return processProgressMsg{current: update.Done}
 	}
 }

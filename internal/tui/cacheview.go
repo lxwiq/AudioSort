@@ -47,9 +47,9 @@ type CacheModel struct {
 	// notice explains why the cache could not be opened ("" when it is open).
 	notice string
 
-	// Entry counts (computed on load / refresh / clear, not per render)
-	metaCount      int
-	processedCount int
+	// entries is the number of cached lookups (computed on load / refresh /
+	// clear, not per render)
+	entries int
 
 	// State
 	confirmClear bool
@@ -112,9 +112,7 @@ func getCacheStats(path string) cacheStats {
 // has to touch disk or open a bbolt transaction per frame.
 func (m CacheModel) refreshStats() CacheModel {
 	m.cacheInfo = getCacheStats(m.cachePath)
-	if m.store != nil {
-		m.metaCount, m.processedCount = m.store.Stats()
-	}
+	m.entries = m.store.Count()
 	return m
 }
 
@@ -261,8 +259,7 @@ func (m CacheModel) renderCacheInfo() string {
 		lines = append(lines, BoldStyle.Render("Size:     ")+TextStyle.Render(m.cacheInfo.sizeStr))
 		lines = append(lines, BoldStyle.Render("Modified: ")+TextStyle.Render(m.cacheInfo.modTime))
 		if m.store != nil {
-			lines = append(lines, BoldStyle.Render("Entries:  ")+TextStyle.Render(
-				fmt.Sprintf("%d metadata, %d processed", m.metaCount, m.processedCount)))
+			lines = append(lines, BoldStyle.Render("Entries:  ")+TextStyle.Render(fmt.Sprintf("%d", m.entries)))
 		}
 	}
 

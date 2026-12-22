@@ -31,7 +31,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	query := searchQuery(args)
 
 	// Load config
-	cfg, err := loadConfig(false)
+	cfg, err := loadConfig(cmd.ErrOrStderr(), false)
 	if err != nil {
 		return err
 	}

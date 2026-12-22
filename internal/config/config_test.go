@@ -4,9 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -28,9 +29,6 @@ func TestDefaultConfig(t *testing.T) {
 	}
 
 	// Check other defaults
-	if cfg.OutputFormat != "audiobookshelf" {
-		t.Errorf("OutputFormat = %q, want %q", cfg.OutputFormat, "audiobookshelf")
-	}
 
 	// DefaultOutput should be ~/Audiobooks-organized
 	home, _ := os.UserHomeDir()
@@ -56,7 +54,6 @@ func TestDefaultConfig(t *testing.T) {
 func TestConfig_YAMLSerialization(t *testing.T) {
 	cfg := &Config{
 		Sources:           []string{"source1", "source2"},
-		OutputFormat:      "json",
 		DefaultOutput:     "/tmp/output",
 		CopyMode:          true,
 		ParallelWorkers:   8,
@@ -79,9 +76,6 @@ func TestConfig_YAMLSerialization(t *testing.T) {
 	// Verify all fields
 	if len(loaded.Sources) != 2 {
 		t.Errorf("Sources length = %d, want 2", len(loaded.Sources))
-	}
-	if loaded.OutputFormat != "json" {
-		t.Errorf("OutputFormat = %q, want %q", loaded.OutputFormat, "json")
 	}
 	if loaded.DefaultOutput != "/tmp/output" {
 		t.Errorf("DefaultOutput = %q, want %q", loaded.DefaultOutput, "/tmp/output")
@@ -107,7 +101,6 @@ func TestConfig_SaveAndLoad(t *testing.T) {
 
 	cfg := &Config{
 		Sources:           []string{"test1", "test2"},
-		OutputFormat:      "plex",
 		DefaultOutput:     "/test/output",
 		CopyMode:          true,
 		ParallelWorkers:   2,
@@ -136,8 +129,8 @@ func TestConfig_SaveAndLoad(t *testing.T) {
 	}
 
 	// Verify
-	if loaded.OutputFormat != "plex" {
-		t.Errorf("OutputFormat = %q, want %q", loaded.OutputFormat, "plex")
+	if loaded.DefaultOutput != "/test/output" {
+		t.Errorf("DefaultOutput = %q, want %q", loaded.DefaultOutput, "/test/output")
 	}
 	if loaded.ParallelWorkers != 2 {
 		t.Errorf("ParallelWorkers = %d, want 2", loaded.ParallelWorkers)
@@ -149,7 +142,7 @@ func TestConfig_PartialYAML(t *testing.T) {
 	cfg := DefaultConfig()
 
 	partialYAML := `
-output_format: json
+default_output: /elsewhere
 copy_mode: true
 `
 	if err := yaml.Unmarshal([]byte(partialYAML), cfg); err != nil {
@@ -157,8 +150,8 @@ copy_mode: true
 	}
 
 	// Overridden fields
-	if cfg.OutputFormat != "json" {
-		t.Errorf("OutputFormat = %q, want %q", cfg.OutputFormat, "json")
+	if cfg.DefaultOutput != "/elsewhere" {
+		t.Errorf("DefaultOutput = %q, want %q", cfg.DefaultOutput, "/elsewhere")
 	}
 	if cfg.CopyMode != true {
 		t.Errorf("CopyMode = %v, want true", cfg.CopyMode)
@@ -181,8 +174,8 @@ func TestConfig_EmptyYAML(t *testing.T) {
 	}
 
 	// All defaults should be preserved
-	if cfg.OutputFormat != "audiobookshelf" {
-		t.Errorf("OutputFormat = %q, want %q", cfg.OutputFormat, "audiobookshelf")
+	if !cfg.SkipExisting {
+		t.Error("SkipExisting = false, want true")
 	}
 	if cfg.ParallelWorkers != 4 {
 		t.Errorf("ParallelWorkers = %d, want 4", cfg.ParallelWorkers)
@@ -193,7 +186,6 @@ func TestConfig_YAMLTags(t *testing.T) {
 	// Verify YAML field names match expected tags
 	cfg := &Config{
 		Sources:           []string{"test"},
-		OutputFormat:      "test",
 		DefaultOutput:     "test",
 		CopyMode:          true,
 		ParallelWorkers:   1,
@@ -210,7 +202,6 @@ func TestConfig_YAMLTags(t *testing.T) {
 
 	expectedFields := []string{
 		"sources:",
-		"output_format:",
 		"default_output:",
 		"copy_mode:",
 		"parallel_workers:",
@@ -239,55 +230,49 @@ func containsHelper(s, substr string) bool {
 }
 
 // Config files written by earlier versions must keep loading: "bnf" was a
-// default source with no implementation (ignored), and output_format json/all
-// were offered before sidecars moved to "outputs" (layout was audiobookshelf).
-func TestLoadFile_MigratesLegacyValues(t *testing.T) {
-	tests := []struct {
-		name        string
-		yaml        string
-		wantSources []string
-		wantFormat  string
-	}{
-		{
-			name:        "bnf source dropped",
-			yaml:        "sources: [googlebooks, openlibrary, audible, bnf]\n",
-			wantSources: []string{"googlebooks", "openlibrary", "audible"},
-			wantFormat:  "audiobookshelf",
-		},
-		{
-			name:        "json format",
-			yaml:        "output_format: json\n",
-			wantSources: AvailableSources,
-			wantFormat:  "audiobookshelf",
-		},
-		{
-			name:        "all format, mixed case",
-			yaml:        "output_format: ALL\nsources: [BNF, bookinfo]\n",
-			wantSources: []string{"bookinfo"},
-			wantFormat:  "audiobookshelf",
-		},
-		{
-			name:        "plex kept",
-			yaml:        "output_format: plex\n",
-			wantSources: AvailableSources,
-			wantFormat:  "plex",
-		},
+// default source with no implementation (ignored).
+func TestLoadFile_DropsLegacySource(t *testing.T) {
+	cfg, err := LoadFile(writeConfig(t, "sources: [googlebooks, openlibrary, BNF, audible, bnf]\n"))
+	if err != nil {
+		t.Fatalf("LoadFile() error = %v, want legacy config to load", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.yaml")
-			if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
-				t.Fatal(err)
-			}
+	if want := []string{"googlebooks", "openlibrary", "audible"}; !slices.Equal(cfg.Sources, want) {
+		t.Errorf("Sources = %v, want %v", cfg.Sources, want)
+	}
+	if len(cfg.Warnings) != 0 {
+		t.Errorf("Warnings = %q, want none", cfg.Warnings)
+	}
+}
+
+// output_format never had any effect: a leftover key is accepted whatever its
+// value, reported, and gone after the next save.
+func TestLoadFile_IgnoresRemovedOutputFormat(t *testing.T) {
+	for _, value := range []string{"plex", "ALL", "[json]", ""} {
+		t.Run(value, func(t *testing.T) {
+			path := writeConfig(t, "output_format: "+value+"\nparallel_workers: 7\nacquire:\n  min_seeders: 5\n")
 			cfg, err := LoadFile(path)
 			if err != nil {
-				t.Fatalf("LoadFile() error = %v, want legacy config to load", err)
+				t.Fatalf("LoadFile() error = %v", err)
 			}
-			if !slices.Equal(cfg.Sources, tt.wantSources) {
-				t.Errorf("Sources = %v, want %v", cfg.Sources, tt.wantSources)
+			if cfg.ParallelWorkers != 7 || cfg.Acquire.MinSeeders != 5 || cfg.Acquire.MaxActive != 24 {
+				t.Errorf("the other keys were not read as usual: %+v", cfg)
 			}
-			if cfg.OutputFormat != tt.wantFormat {
-				t.Errorf("OutputFormat = %q, want %q", cfg.OutputFormat, tt.wantFormat)
+			if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], path+": output_format is ignored") {
+				t.Errorf("Warnings = %q, want one naming the file and the key", cfg.Warnings)
+			}
+
+			if err := cfg.SaveFile(path); err != nil {
+				t.Fatalf("SaveFile() error = %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "output_format") || strings.Contains(strings.ToLower(string(data)), "warnings") {
+				t.Errorf("the saved file should only hold settings:\n%s", data)
+			}
+			if cfg, err = LoadFile(path); err != nil || len(cfg.Warnings) != 0 {
+				t.Errorf("LoadFile() after a save = %v, warnings %q", err, cfg.Warnings)
 			}
 		})
 	}
@@ -295,10 +280,10 @@ func TestLoadFile_MigratesLegacyValues(t *testing.T) {
 
 func TestLoadFile_StillRejectsUnknownValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("sources: [goodreads]\noutput_format: epub\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("sources: [goodreads]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadFile(path); err == nil {
-		t.Fatal("LoadFile() error = nil, want unknown source/format rejected")
+		t.Fatal("LoadFile() error = nil, want unknown source rejected")
 	}
 }

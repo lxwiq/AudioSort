@@ -12,71 +12,6 @@ import (
 	"audiosort/pkg/models"
 )
 
-// === Format Constants Tests ===
-
-func TestFormat_Constants(t *testing.T) {
-	tests := []struct {
-		format   Format
-		expected string
-	}{
-		{FormatAudiobookShelf, "audiobookshelf"},
-		{FormatPlex, "plex"},
-		{FormatJSON, "json"},
-		{FormatAll, "all"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.expected, func(t *testing.T) {
-			if string(tt.format) != tt.expected {
-				t.Errorf("Format = %q, want %q", tt.format, tt.expected)
-			}
-		})
-	}
-}
-
-func TestNewWriters(t *testing.T) {
-	tests := []struct {
-		name          string
-		format        Format
-		expectedCount int
-	}{
-		{
-			name:          "audiobookshelf format",
-			format:        FormatAudiobookShelf,
-			expectedCount: 2, // OPF + Cover
-		},
-		{
-			name:          "plex format",
-			format:        FormatPlex,
-			expectedCount: 2, // OPF + Cover
-		},
-		{
-			name:          "json format",
-			format:        FormatJSON,
-			expectedCount: 1, // JSON only
-		},
-		{
-			name:          "all format",
-			format:        FormatAll,
-			expectedCount: 3, // OPF + JSON + Cover
-		},
-		{
-			name:          "unknown format",
-			format:        "unknown",
-			expectedCount: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			writers := NewWriters(tt.format, "/base")
-			if len(writers) != tt.expectedCount {
-				t.Errorf("NewWriters() returned %d writers, want %d", len(writers), tt.expectedCount)
-			}
-		})
-	}
-}
-
 // === OPF Writer Tests ===
 
 func TestNewOPFWriter(t *testing.T) {
@@ -392,16 +327,6 @@ func TestOPFPackage_XMLMarshaling(t *testing.T) {
 			t.Errorf("XML should contain %q", expected)
 		}
 	}
-}
-
-// === Writer Interface Tests ===
-
-func TestWriter_Interface(t *testing.T) {
-	// Verify OPFWriter implements Writer
-	var _ Writer = (*OPFWriter)(nil)
-
-	// Verify JSONWriter implements Writer
-	var _ Writer = (*JSONWriter)(nil)
 }
 
 // === Integration Tests ===

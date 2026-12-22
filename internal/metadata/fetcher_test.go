@@ -24,9 +24,8 @@ type fakeSource struct {
 	cancelled chan struct{} // closed when a blocked Search sees ctx.Done
 }
 
-func (s *fakeSource) Name() string         { return s.name }
-func (s *fakeSource) Priority() int        { return 0 }
-func (s *fakeSource) Supports(string) bool { return true }
+func (s *fakeSource) Name() string { return s.name }
+
 func (s *fakeSource) Search(ctx context.Context, _ string) ([]models.BookMetadata, error) {
 	s.calls.Add(1)
 	if s.panicWith != nil {

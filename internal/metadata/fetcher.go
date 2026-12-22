@@ -3,6 +3,7 @@ package metadata
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"audiosort/internal/cache"
@@ -114,7 +115,7 @@ func (f *Fetcher) Fetch(ctx context.Context, query string) (*models.BookMetadata
 			}
 		}
 
-		if hasBest && best.matched == len(queryWords) && allAnswered(answered[:best.source]) {
+		if hasBest && best.matched == len(queryWords) && !slices.Contains(answered[:best.source], false) {
 			break // nothing still running can beat it
 		}
 	}
@@ -156,12 +157,3 @@ func (e sourceErrors) Error() string {
 }
 
 func (e sourceErrors) Unwrap() []error { return e }
-
-func allAnswered(answered []bool) bool {
-	for _, a := range answered {
-		if !a {
-			return false
-		}
-	}
-	return true
-}

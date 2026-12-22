@@ -84,7 +84,7 @@ func TestOpenLibrary_ParseRobustness(t *testing.T) {
 	     "cover_i": null, "first_publish_year": null, "isbn": null}
 	  ]
 	}`})
-	o := NewOpenLibrary(srv.Client())
+	o := NewOpenLibrary(srv.Client()).WithPreferredLanguage("en")
 	o.baseURL = srv.URL
 
 	books, err := o.Search(context.Background(), "dune")

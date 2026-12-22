@@ -109,7 +109,6 @@ type ScanModel struct {
 	dryRun   bool // when true, simulate processing without moving any files
 
 	// Processing state
-	progress       float64
 	processedCount int
 	progressCh     chan core.ProgressUpdate
 	summary        *models.Summary
@@ -177,9 +176,6 @@ func (m ScanModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 
 	case processProgressMsg:
 		m.processedCount = msg.current
-		if msg.total > 0 {
-			m.progress = float64(msg.current) / float64(msg.total)
-		}
 		// Keep listening for the next update until the channel closes.
 		return m, listenProgress(m.progressCh)
 	}
@@ -243,7 +239,9 @@ func (m ScanModel) handleReadyKeys(msg tea.KeyPressMsg) (subView, tea.Cmd) {
 			m.cursor++
 		}
 	case "space":
-		m.selected[m.cursor] = !m.selected[m.cursor]
+		if m.cursor < len(m.books) { // false when no book was found
+			m.selected[m.cursor] = !m.selected[m.cursor]
+		}
 	case "a":
 		// Count true entries: toggling a book off leaves a false entry in the
 		// map, so len(m.selected) would wrongly report "all selected".
@@ -333,12 +331,11 @@ func (m ScanModel) startProcessing() (subView, tea.Cmd) {
 	}
 
 	m.state = stateProcessing
-	m.progress = 0.0
 
 	// Presentation no longer assembles sources/cache itself: the factory in
 	// internal/core does it, reusing the shared cache handle.
 	fetcher := core.BuildFetcher(m.config, m.cache)
-	m.pipeline = core.BuildPipeline(m.config, m.sourcePath, m.destPath, fetcher, m.dryRun)
+	m.pipeline = core.BuildPipeline(m.config, m.destPath, fetcher, m.dryRun)
 
 	// Buffer the channel for the whole run so the pipeline never blocks on a
 	// slow UI consumer; listenProgress drains it at the UI's pace.
@@ -415,20 +412,14 @@ func (m ScanModel) renderBookList() string {
 	}
 
 	var lines []string
-	maxVisible := m.height - 15
-	if maxVisible < 5 {
-		maxVisible = 5
-	}
+	maxVisible := max(m.height-15, 5)
 
 	start := 0
 	if m.cursor >= maxVisible {
 		start = m.cursor - maxVisible + 1
 	}
 
-	end := start + maxVisible
-	if end > len(m.books) {
-		end = len(m.books)
-	}
+	end := min(start+maxVisible, len(m.books))
 
 	for i := start; i < end; i++ {
 		book := m.books[i]

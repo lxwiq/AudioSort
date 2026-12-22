@@ -259,6 +259,19 @@ func TestScanSkipMarksSelectedBooks(t *testing.T) {
 	}
 }
 
+// With no book found there is nothing to toggle: space used to select a book
+// that does not exist, and s then crashed on it.
+func TestScanKeysWithoutBooks(t *testing.T) {
+	var sv subView = NewScanModel("/src", config.DefaultConfig(), nil)
+	sv, _ = sv.Update(scanCompleteMsg{})
+	for _, k := range []string{"space", "s", "space", "enter"} {
+		sv, _ = sv.Update(key(k))
+		if n := sv.(ScanModel).selectedCount(); n != 0 {
+			t.Fatalf("%q selected %d books out of 0", k, n)
+		}
+	}
+}
+
 func TestScanHelpToggle(t *testing.T) {
 	m := readyScan(t, 1)
 	sv, _ := m.Update(key("?"))

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,7 +74,6 @@ func TestResolveScan_KeepsConfigValuesWhenFlagsAreNotGiven(t *testing.T) {
 	src := t.TempDir()
 	cfgFile = writeFile(t, filepath.Join(home, "custom.yaml"), `
 parallel_workers: 8
-output_format: plex
 copy_mode: true
 default_output: ~/Library
 `)
@@ -85,12 +85,9 @@ default_output: ~/Library
 	if gotSrc != src {
 		t.Errorf("source = %q, want %q", gotSrc, src)
 	}
-	// Flag defaults used to clobber these with 4 / "audiobookshelf".
+	// The flag default used to clobber this with 4.
 	if cfg.ParallelWorkers != 8 {
 		t.Errorf("ParallelWorkers = %d, want 8 from the config file", cfg.ParallelWorkers)
-	}
-	if cfg.OutputFormat != "plex" {
-		t.Errorf("OutputFormat = %q, want plex from the config file", cfg.OutputFormat)
 	}
 	if !cfg.CopyMode {
 		t.Error("CopyMode should stay true from the config file")
@@ -105,15 +102,12 @@ func TestResolveScan_FlagsOverrideConfig(t *testing.T) {
 	src := t.TempDir()
 	cfgFile = writeFile(t, filepath.Join(home, "c.yaml"), "copy_mode: true\nparallel_workers: 8\n")
 
-	_, cfg, err := runScanFlags(t, src, "-o", "~/Out", "--format", " PLEX ", "--copy=false", "--workers", "2")
+	_, cfg, err := runScanFlags(t, src, "-o", "~/Out", "--copy=false", "--workers", "2")
 	if err != nil {
 		t.Fatalf("scan error = %v", err)
 	}
 	if want := filepath.Join(home, "Out"); cfg.DefaultOutput != want {
 		t.Errorf("DefaultOutput = %q, want %q", cfg.DefaultOutput, want)
-	}
-	if cfg.OutputFormat != "plex" {
-		t.Errorf("OutputFormat = %q, want plex", cfg.OutputFormat)
 	}
 	if cfg.CopyMode {
 		t.Error("--copy=false should force move mode over copy_mode: true")
@@ -178,8 +172,7 @@ func TestResolveScan_RejectsInvalidInput(t *testing.T) {
 		{"zero workers", "", []string{src, "--workers", "0"}, "invalid --workers 0"},
 		{"too many workers", "", []string{src, "--workers", "33"}, "between 1 and 32"},
 		{"non-numeric workers", "", []string{src, "--workers", "many"}, "many"},
-		{"legacy json format", "", []string{src, "--format", "json"}, `"outputs" config key`},
-		{"unknown format", "", []string{src, "--format", "kindle"}, `invalid --format "kindle"`},
+		{"removed --format", "", []string{src, "--format", "plex"}, "unknown flag: --format"},
 		{"empty output", "", []string{src, "-o", ""}, "--output must not be empty"},
 		{"output is a file", "", []string{src, "-o", file}, "is not a directory"},
 		{"missing --config file", filepath.Join(home, "missing.yaml"), []string{src}, "missing.yaml does not exist"},
@@ -208,7 +201,7 @@ func TestLoadConfig_ExplicitFileIsUsedForSaving(t *testing.T) {
 	cfgFile = custom
 
 	// The config command may start from a file that does not exist yet...
-	cfg, err := loadConfig(true)
+	cfg, err := loadConfig(io.Discard, true)
 	if err != nil {
 		t.Fatalf("loadConfig(allowMissing) error = %v", err)
 	}
@@ -225,8 +218,21 @@ func TestLoadConfig_ExplicitFileIsUsedForSaving(t *testing.T) {
 
 	// Other commands require the explicit file to exist.
 	cfgFile = filepath.Join(home, "typo.yaml")
-	if _, err := loadConfig(false); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := loadConfig(io.Discard, false); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("loadConfig() error = %v, want a missing-file error", err)
+	}
+}
+
+func TestLoadConfig_WarnsAboutIgnoredKeys(t *testing.T) {
+	home := isolate(t)
+	cfgFile = writeFile(t, filepath.Join(home, "old.yaml"), "output_format: plex\n")
+
+	var stderr bytes.Buffer
+	if _, err := loadConfig(&stderr, false); err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if got := stderr.String(); strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, "warning: "+cfgFile+": output_format is ignored") {
+		t.Errorf("stderr = %q, want one warning line naming output_format", got)
 	}
 }
 

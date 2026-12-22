@@ -1,22 +1,41 @@
 package tui
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"audiosort/internal/config"
+
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 )
 
-// expandHome expands a leading "~" in a path to the user's home directory.
-// If expansion fails or the path does not start with "~", it is returned unchanged.
+// expandHome expands a leading "~" the way config files and flags do.
 func expandHome(path string) string {
-	if len(path) > 0 && path[0] == '~' {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, path[1:])
+	return config.ExpandHome(path)
+}
+
+// completeDir completes the path typed in input to the first directory that
+// starts with it, or to the first one it contains when it ends with a
+// separator. The input is left alone when there is none.
+func completeDir(input *textinput.Model) {
+	if input.Value() == "" {
+		return
+	}
+	dir, prefix := filepath.Split(expandHome(input.Value()))
+	entries, err := os.ReadDir(cmp.Or(dir, "."))
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
+			input.SetValue(filepath.Join(dir, entry.Name()) + string(filepath.Separator))
+			input.CursorEnd()
+			return
 		}
 	}
-	return path
 }
 
 // newProgram builds the bubbletea program shared by every TUI entry point.

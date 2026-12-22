@@ -253,20 +253,26 @@ func TestOPFWriter_ReplacesAtomicallyWithReadablePermissions(t *testing.T) {
 	noTempFiles(t, dir)
 }
 
+// writer is what the sidecar writers have in common (core.Writer, which cannot
+// be imported here).
+type writer interface {
+	Write(ctx context.Context, book *models.Audiobook, destPath string) error
+}
+
 func TestWriters_SkipExistingKeepsFile(t *testing.T) {
 	book := &models.Audiobook{Metadata: &models.BookMetadata{Title: "Fresh"}}
 
 	tests := []struct {
 		name   string
 		file   string
-		writer func(base string, skip bool) Writer
+		writer func(base string, skip bool) writer
 	}{
-		{"opf", OPFFileName, func(base string, skip bool) Writer {
+		{"opf", OPFFileName, func(base string, skip bool) writer {
 			w := NewOPFWriter(base)
 			w.SkipExisting = skip
 			return w
 		}},
-		{"json", JSONFileName, func(base string, skip bool) Writer {
+		{"json", JSONFileName, func(base string, skip bool) writer {
 			w := NewJSONWriter(base)
 			w.SkipExisting = skip
 			return w
@@ -306,7 +312,7 @@ func TestWriters_RejectDestinationOutsideBase(t *testing.T) {
 	base := filepath.Join(root, "library")
 	book := &models.Audiobook{Metadata: &models.BookMetadata{Title: "T", CoverURL: "http://127.0.0.1:1/c.jpg"}}
 
-	writers := map[string]Writer{
+	writers := map[string]writer{
 		"opf":   NewOPFWriter(base),
 		"json":  NewJSONWriter(base),
 		"cover": NewCoverWriter(base, nil),
@@ -355,7 +361,7 @@ func TestWriters_ChmodRefusedStillWritesFile(t *testing.T) {
 
 	base := t.TempDir()
 	book := &models.Audiobook{Metadata: &models.BookMetadata{Title: "On FAT"}}
-	for name, w := range map[string]Writer{"opf": NewOPFWriter(base), "json": NewJSONWriter(base)} {
+	for name, w := range map[string]writer{"opf": NewOPFWriter(base), "json": NewJSONWriter(base)} {
 		if err := w.Write(context.Background(), book, "Book"); err != nil {
 			t.Errorf("%s Write() error = %v, want success when chmod is refused", name, err)
 		}

@@ -47,17 +47,7 @@ type CachedBook struct {
 	FetchedAt time.Time           `json:"fetched_at"`
 }
 
-type ProcessedBook struct {
-	SourcePath  string    `json:"source_path"`
-	DestPath    string    `json:"dest_path"`
-	ProcessedAt time.Time `json:"processed_at"`
-	Checksum    string    `json:"checksum"`
-}
-
-var (
-	metadataBucket  = []byte("metadata")
-	processedBucket = []byte("processed")
-)
+var metadataBucket = []byte("metadata")
 
 // NewStore opens (creating it and its parent directory if needed) the cache
 // database at path. It waits at most openTimeout for another process's lock
@@ -85,13 +75,8 @@ func NewStore(path string) (*Store, error) {
 	}
 
 	err = db.Update(func(tx *bbolt.Tx) error {
-		if _, err := tx.CreateBucketIfNotExists(metadataBucket); err != nil {
-			return err
-		}
-		if _, err := tx.CreateBucketIfNotExists(processedBucket); err != nil {
-			return err
-		}
-		return nil
+		_, err := tx.CreateBucketIfNotExists(metadataBucket)
+		return err
 	})
 	if err != nil {
 		db.Close()
@@ -202,84 +187,35 @@ func (s *Store) SetMetadata(query string, metadata models.BookMetadata) error {
 	})
 }
 
-func (s *Store) IsProcessed(path string) bool {
-	if s == nil || s.db == nil {
-		return false
-	}
-	var exists bool
-
-	err := s.db.View(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(processedBucket)
-		if b == nil {
-			return nil
-		}
-		exists = b.Get([]byte(path)) != nil
-		return nil
-	})
-
-	return exists && err == nil
-}
-
-func (s *Store) MarkProcessed(sourcePath, destPath, checksum string) error {
-	if s == nil || s.db == nil {
-		return errNotOpen
-	}
-	processed := ProcessedBook{
-		SourcePath:  sourcePath,
-		DestPath:    destPath,
-		ProcessedAt: time.Now(),
-		Checksum:    checksum,
-	}
-
-	return s.db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(processedBucket)
-		if b == nil {
-			return fmt.Errorf("processed bucket not found")
-		}
-		data, err := json.Marshal(processed)
-		if err != nil {
-			return err
-		}
-		return b.Put([]byte(sourcePath), data)
-	})
-}
-
-// Clear removes every cached metadata and processed-book record in a single
-// write transaction on the existing handle. It never opens a second handle, so
-// it is safe to call while the store is held open elsewhere (bbolt takes an
-// exclusive file lock).
+// Clear removes every cached lookup in a single write transaction on the
+// existing handle. It never opens a second handle, so it is safe to call while
+// the store is held open elsewhere (bbolt takes an exclusive file lock).
 func (s *Store) Clear() error {
 	if s == nil || s.db == nil {
 		return errNotOpen
 	}
 	return s.db.Update(func(tx *bbolt.Tx) error {
-		for _, bucket := range [][]byte{metadataBucket, processedBucket} {
-			if err := tx.DeleteBucket(bucket); err != nil && err != bolterrors.ErrBucketNotFound {
-				return err
-			}
-			if _, err := tx.CreateBucketIfNotExists(bucket); err != nil {
-				return err
-			}
+		if err := tx.DeleteBucket(metadataBucket); err != nil && !errors.Is(err, bolterrors.ErrBucketNotFound) {
+			return err
 		}
-		return nil
+		_, err := tx.CreateBucket(metadataBucket)
+		return err
 	})
 }
 
-// Stats reports how many entries each bucket holds.
-func (s *Store) Stats() (metadataCount, processedCount int) {
+// Count reports how many lookups are cached.
+func (s *Store) Count() int {
 	if s == nil || s.db == nil {
-		return 0, 0
+		return 0
 	}
+	count := 0
 	_ = s.db.View(func(tx *bbolt.Tx) error {
 		if b := tx.Bucket(metadataBucket); b != nil {
-			metadataCount = b.Stats().KeyN
-		}
-		if b := tx.Bucket(processedBucket); b != nil {
-			processedCount = b.Stats().KeyN
+			count = b.Stats().KeyN
 		}
 		return nil
 	})
-	return metadataCount, processedCount
+	return count
 }
 
 // Close releases the database and its file lock. It is idempotent and a no-op

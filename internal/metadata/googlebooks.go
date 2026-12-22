@@ -1,10 +1,12 @@
 package metadata
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"audiosort/pkg/models"
@@ -18,6 +20,8 @@ const googleBooksBaseURL = "https://www.googleapis.com/books/v1"
 type GoogleBooks struct {
 	client  *http.Client
 	baseURL string // API root; overridden in tests
+	// language is the preferred one (ISO 639-1), "" for none.
+	language string
 }
 
 // NewGoogleBooks creates a new Google Books metadata source. A nil client
@@ -26,19 +30,16 @@ func NewGoogleBooks(client *http.Client) *GoogleBooks {
 	return &GoogleBooks{client: clientOrDefault(client), baseURL: googleBooksBaseURL}
 }
 
+// WithPreferredLanguage puts the books in that language first (any spelling
+// normalizeLanguage understands). It returns g for chaining.
+func (g *GoogleBooks) WithPreferredLanguage(lang string) *GoogleBooks {
+	g.language = normalizeLanguage(lang)
+	return g
+}
+
 // Name returns the source identifier
 func (g *GoogleBooks) Name() string {
 	return "googlebooks"
-}
-
-// Priority returns the source priority (1 = highest)
-func (g *GoogleBooks) Priority() int {
-	return 1
-}
-
-// Supports checks if the source supports the given language
-func (g *GoogleBooks) Supports(lang string) bool {
-	return true // Google Books supports all languages
 }
 
 // Search queries Google Books API for metadata
@@ -101,7 +102,21 @@ func (g *GoogleBooks) Search(ctx context.Context, query string) ([]models.BookMe
 		books = append(books, book)
 	}
 
+	// Not the langRestrict parameter: a book that only exists in another
+	// language must still be found.
+	if g.language != "" {
+		slices.SortStableFunc(books, func(a, b models.BookMetadata) int {
+			return cmp.Compare(g.languageRank(a), g.languageRank(b))
+		})
+	}
 	return books, nil
+}
+
+func (g *GoogleBooks) languageRank(b models.BookMetadata) int {
+	if tag, _, _ := strings.Cut(b.Language, "-"); tag == g.language {
+		return 0
+	}
+	return 1
 }
 
 // googleImageLinks lists the cover sizes Google Books may return.

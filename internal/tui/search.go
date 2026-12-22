@@ -8,6 +8,7 @@ import (
 
 	"audiosort/internal/config"
 	"audiosort/internal/core"
+	"audiosort/internal/metadata"
 	"audiosort/pkg/models"
 
 	"charm.land/bubbles/v2/spinner"
@@ -168,12 +169,9 @@ func (m SearchModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	case searchResultsMsg:
 		m.searching = false
 		m.searched = true
-		if msg.err != nil {
-			m.err = msg.err
-		} else {
-			m.results = msg.results
-			m.cursor = 0
-		}
+		m.err = msg.err
+		m.results = msg.results
+		m.cursor = 0
 	}
 
 	return m, tea.Batch(cmds...)
@@ -332,31 +330,44 @@ func (m SearchModel) doSearch(query string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		sources := core.MetadataSources(cfg)
-
-		var allResults []models.BookMetadata
-		var lastErr error
-		for _, source := range sources {
-			results, err := source.Search(ctx, query)
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			allResults = append(allResults, results...)
-		}
-
-		// Surface an error only when no source returned anything.
-		if len(allResults) == 0 && lastErr != nil {
-			return searchResultsMsg{err: lastErr}
-		}
-
-		// Limit results
-		if len(allResults) > 10 {
-			allResults = allResults[:10]
-		}
-
-		return searchResultsMsg{results: allResults}
+		results, err := searchSources(ctx, core.MetadataSources(cfg), query)
+		return searchResultsMsg{results: results, err: err}
 	}
+}
+
+// maxSearchResults is how many results the view lists (it does not scroll).
+const maxSearchResults = 10
+
+// searchSources queries every source and merges their results: the best of each
+// source first, then the second ones and so on, so that a source which could
+// fill the list alone does not hide the others. An error is returned only when
+// no source found anything.
+func searchSources(ctx context.Context, sources []metadata.MetadataSource, query string) ([]models.BookMetadata, error) {
+	var found [][]models.BookMetadata // by source
+	var lastErr error
+	longest := 0
+	for _, source := range sources {
+		books, err := source.Search(ctx, query)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		found = append(found, books)
+		longest = max(longest, len(books))
+	}
+	if longest == 0 {
+		return nil, lastErr
+	}
+
+	var merged []models.BookMetadata
+	for rank := range longest {
+		for _, books := range found {
+			if rank < len(books) {
+				merged = append(merged, books[rank])
+			}
+		}
+	}
+	return merged[:min(len(merged), maxSearchResults)], nil
 }
 
 // RunSearch runs the search TUI

@@ -49,7 +49,7 @@ func TestLoadFile_MissingOrEmptyFileYieldsDefaults(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LoadFile() error = %v", err)
 			}
-			if cfg.ParallelWorkers != want.ParallelWorkers || cfg.OutputFormat != want.OutputFormat ||
+			if cfg.ParallelWorkers != want.ParallelWorkers ||
 				cfg.DefaultOutput != want.DefaultOutput || !slices.Equal(cfg.Sources, want.Sources) {
 				t.Errorf("LoadFile() = %+v, want defaults %+v", cfg, want)
 			}
@@ -62,7 +62,6 @@ func TestLoadFile_NormalizesValues(t *testing.T) {
 	path := writeConfig(t, `
 sources: [" Audible ", GoogleBooks, audible]
 outputs: [OPF, json, opf]
-output_format: " Plex "
 default_output: ~/Books
 preferred_language: " en-GB "
 `)
@@ -76,9 +75,6 @@ preferred_language: " en-GB "
 	}
 	if want := []string{"opf", "json"}; !slices.Equal(cfg.Outputs, want) {
 		t.Errorf("Outputs = %q, want %q", cfg.Outputs, want)
-	}
-	if cfg.OutputFormat != "plex" {
-		t.Errorf("OutputFormat = %q, want plex", cfg.OutputFormat)
 	}
 	if want := filepath.Join(home, "Books"); cfg.DefaultOutput != want {
 		t.Errorf("DefaultOutput = %q, want %q (~ expanded)", cfg.DefaultOutput, want)
@@ -107,7 +103,7 @@ func TestLoadFile_ReportsBadFilesClearly(t *testing.T) {
 		{
 			name:    "typo in key",
 			content: "copy_mod: true\n",
-			want:    []string{"copy_mod", "line 1"},
+			want:    []string{"line 1: field copy_mod not found"},
 		},
 		{
 			name:    "wrong type",
@@ -123,13 +119,6 @@ func TestLoadFile_ReportsBadFilesClearly(t *testing.T) {
 			name:    "unknown source and output",
 			content: "sources: [audibel]\noutputs: [nfo]\n",
 			want:    []string{`unknown source "audibel"`, "audible, bookinfo", `unknown output "nfo"`},
-		},
-		{
-			// Legacy json/all are migrated (TestLoadFile_MigratesLegacyValues);
-			// anything else is still rejected.
-			name:    "unknown output_format",
-			content: "output_format: epub\n",
-			want:    []string{`unknown format "epub"`, "audiobookshelf, plex"},
 		},
 		{
 			name:    "bad language",
@@ -172,7 +161,6 @@ func TestValidate(t *testing.T) {
 		{"no sources means all", func(c *Config) { c.Sources = nil }, ""},
 		{"no outputs", func(c *Config) { c.Outputs = []string{} }, ""},
 		{"unknown source", func(c *Config) { c.Sources = []string{"goodreads"} }, "goodreads"},
-		{"unknown format", func(c *Config) { c.OutputFormat = "kindle" }, "kindle"},
 		{"empty output dir", func(c *Config) { c.DefaultOutput = "" }, "default_output"},
 		{"empty language", func(c *Config) { c.PreferredLanguage = "" }, "preferred_language must not be empty"},
 		{"language name", func(c *Config) { c.PreferredLanguage = "french" }, ""},
@@ -216,7 +204,6 @@ func TestSaveFile_CreatesParentsAndRoundTrips(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Sources = []string{"openlibrary", "audible"}
 	cfg.Outputs = []string{"json"}
-	cfg.OutputFormat = "plex"
 	cfg.DefaultOutput = "/srv/audiobooks"
 	cfg.CopyMode = true
 	cfg.ParallelWorkers = 8
@@ -244,7 +231,7 @@ func TestSaveFile_CreatesParentsAndRoundTrips(t *testing.T) {
 		t.Fatalf("LoadFile() error = %v", err)
 	}
 	if !slices.Equal(loaded.Sources, cfg.Sources) || !slices.Equal(loaded.Outputs, cfg.Outputs) ||
-		loaded.OutputFormat != "plex" || loaded.DefaultOutput != "/srv/audiobooks" || !loaded.CopyMode ||
+		loaded.DefaultOutput != "/srv/audiobooks" || !loaded.CopyMode ||
 		loaded.ParallelWorkers != 8 || loaded.SkipExisting || loaded.PreferredLanguage != "de" {
 		t.Errorf("round trip mismatch: saved %+v, loaded %+v", cfg, loaded)
 	}

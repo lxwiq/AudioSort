@@ -84,27 +84,32 @@ func TestProcessBooks_WriterErrorsAreWarnings(t *testing.T) {
 	}
 	assertContent(t, filepath.Join(dest, "Author", "Title 000", "01.mp3"), "audio 0")
 
-	// Run (the scan-everything path) reports them the same way.
+	// So it does with the books of a scan.
 	src2, dest2 := t.TempDir(), t.TempDir()
 	writeTestFile(t, filepath.Join(src2, "Some Book", "01.mp3"), "x")
 	p = NewPipeline(PipelineOptions{DestPath: dest2, Pattern: PatternAuthorTitle, Workers: 1,
 		Fetcher: metadata.NewFetcher([]metadata.MetadataSource{staticSource{}}, nil),
 		Writers: []Writer{failingWriter{opfErr}}})
-	summary, err := p.Run(context.Background(), src2)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
+	summary = scanAndProcess(t, context.Background(), p, src2)
 	if summary.Processed != 1 || summary.Warnings != 1 || len(summary.Warned) != 1 {
-		t.Fatalf("Run summary = %+v, want 1 processed with 1 warning", *summary)
+		t.Fatalf("scan summary = %+v, want 1 processed with 1 warning", *summary)
 	}
+}
+
+// scanAndProcess scans src and processes every book found, as the TUI does.
+func scanAndProcess(t *testing.T, ctx context.Context, p *Pipeline, src string) *models.Summary {
+	t.Helper()
+	books, err := NewScanner(p.workers).ScanSorted(ctx, src)
+	if err != nil {
+		t.Errorf("ScanSorted() error = %v", err)
+	}
+	return p.ProcessBooks(ctx, books, nil)
 }
 
 // staticSource is a metadata source that answers every query with one book.
 type staticSource struct{}
 
-func (staticSource) Name() string         { return "static" }
-func (staticSource) Priority() int        { return 0 }
-func (staticSource) Supports(string) bool { return true }
+func (staticSource) Name() string { return "static" }
 func (staticSource) Search(_ context.Context, query string) ([]models.BookMetadata, error) {
 	return []models.BookMetadata{{Title: query, Authors: []string{"Author"}}}, nil
 }
@@ -112,8 +117,8 @@ func (staticSource) Search(_ context.Context, query string) ([]models.BookMetada
 func TestNewPipeline_WorkerBounds(t *testing.T) {
 	for workers, want := range map[int]int{0: 4, -3: 4, 1: 1, 16: 16, 1 << 30: maxWorkers} {
 		p := NewPipeline(PipelineOptions{DryRun: true, Workers: workers})
-		if p.workers != want || p.scanner.workers != want {
-			t.Errorf("Workers=%d: pipeline %d / scanner %d workers, want %d", workers, p.workers, p.scanner.workers, want)
+		if s := NewScanner(workers); p.workers != want || s.workers != want {
+			t.Errorf("Workers=%d: pipeline %d / scanner %d workers, want %d", workers, p.workers, s.workers, want)
 		}
 	}
 }
@@ -234,8 +239,8 @@ func TestPipeline_CancelledRunsLeakNoGoroutines(t *testing.T) {
 				if summary.Total > len(books) {
 					t.Errorf("processed %d books out of %d", summary.Total, len(books))
 				}
-			} else if _, err := p.Run(ctx, src); err != nil {
-				t.Errorf("Run() error = %v", err)
+			} else {
+				scanAndProcess(t, ctx, p, src)
 			}
 		}()
 	}

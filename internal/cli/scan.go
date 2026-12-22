@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
 	"strings"
 
 	"audiosort/internal/config"
@@ -41,7 +40,6 @@ func init() {
 func addScanFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringP("output", "o", "", "destination directory (default: default_output from the config)")
-	f.String("format", "", "folder layout preset: "+strings.Join(config.AvailableFormats, "|")+" (default: output_format from the config)")
 	f.Bool("copy", false, "copy files instead of moving them; --copy=false forces a move (default: copy_mode from the config)")
 	f.Int("workers", 0, fmt.Sprintf("number of parallel workers, %d-%d (default: parallel_workers from the config)",
 		config.MinParallelWorkers, config.MaxParallelWorkers))
@@ -96,7 +94,7 @@ func resolveScan(cmd *cobra.Command, args []string) (string, *config.Config, err
 		return "", nil, fmt.Errorf("source %s is not a directory", sourcePath)
 	}
 
-	cfg, err := loadConfig(false)
+	cfg, err := loadConfig(cmd.ErrOrStderr(), false)
 	if err != nil {
 		return "", nil, err
 	}
@@ -111,18 +109,6 @@ func resolveScan(cmd *cobra.Command, args []string) (string, *config.Config, err
 	}
 	if cfg.DefaultOutput, err = absPath(output); err != nil {
 		return "", nil, fmt.Errorf("invalid destination %q: %w", output, err)
-	}
-	if flags.Changed("format") {
-		format, _ := flags.GetString("format")
-		format = strings.ToLower(strings.TrimSpace(format))
-		if !slices.Contains(config.AvailableFormats, format) {
-			msg := fmt.Sprintf("invalid --format %q: valid layouts are %s", format, strings.Join(config.AvailableFormats, ", "))
-			if format == "json" || format == "all" {
-				msg += `; sidecar files (opf, cover, json) are chosen with the "outputs" config key`
-			}
-			return "", nil, errors.New(msg)
-		}
-		cfg.OutputFormat = format
 	}
 	if flags.Changed("copy") {
 		cfg.CopyMode, _ = flags.GetBool("copy")

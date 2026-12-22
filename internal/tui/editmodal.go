@@ -2,10 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -19,7 +16,6 @@ const (
 	ModalText ModalMode = iota
 	ModalBool
 	ModalNumber
-	ModalSelect
 	ModalMultiSelect
 )
 
@@ -48,11 +44,6 @@ type EditModal struct {
 	numberValue int
 	numberMin   int
 	numberMax   int
-
-	// Select (single choice)
-	selectOptions []string
-	selectCursor  int
-	selectValue   string
 
 	// MultiSelect (multiple choices with ordering)
 	multiOptions  []string
@@ -110,29 +101,6 @@ func NewNumberModal(field, title string, value, min, max int) EditModal {
 		numberMax:   max,
 		width:       40,
 		height:      8,
-	}
-}
-
-// NewSelectModal creates a modal for single selection
-func NewSelectModal(field, title string, options []string, current string) EditModal {
-	cursor := 0
-	for i, opt := range options {
-		if opt == current {
-			cursor = i
-			break
-		}
-	}
-
-	return EditModal{
-		mode:          ModalSelect,
-		field:         field,
-		title:         title,
-		visible:       true,
-		selectOptions: options,
-		selectCursor:  cursor,
-		selectValue:   current,
-		width:         40,
-		height:        len(options) + 6,
 	}
 }
 
@@ -208,8 +176,6 @@ func (m EditModal) Update(msg tea.Msg) (EditModal, tea.Cmd) {
 			return m.updateBool(msg)
 		case ModalNumber:
 			return m.updateNumber(msg)
-		case ModalSelect:
-			return m.updateSelect(msg)
 		case ModalMultiSelect:
 			return m.updateMultiSelect(msg)
 		}
@@ -233,19 +199,7 @@ func (m EditModal) getValue() any {
 		return m.boolValue
 	case ModalNumber:
 		// Clamp the typed buffer to [min, max] only at confirmation time.
-		v := m.numberValue
-		if v < m.numberMin {
-			v = m.numberMin
-		}
-		if v > m.numberMax {
-			v = m.numberMax
-		}
-		return v
-	case ModalSelect:
-		if len(m.selectOptions) == 0 || m.selectCursor < 0 || m.selectCursor >= len(m.selectOptions) {
-			return ""
-		}
-		return m.selectOptions[m.selectCursor]
+		return min(max(m.numberValue, m.numberMin), m.numberMax)
 	case ModalMultiSelect:
 		// Return only selected items in order
 		var result []string
@@ -262,9 +216,8 @@ func (m EditModal) getValue() any {
 func (m EditModal) updateText(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "tab":
-		// Autocomplete for paths
 		if m.isPath {
-			m.autocomplete()
+			completeDir(&m.textInput)
 		}
 		return m, nil
 	}
@@ -272,36 +225,6 @@ func (m EditModal) updateText(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	var cmd tea.Cmd
 	m.textInput, cmd = m.textInput.Update(msg)
 	return m, cmd
-}
-
-func (m *EditModal) autocomplete() {
-	value := m.textInput.Value()
-	if value == "" {
-		return
-	}
-
-	value = expandHome(value)
-
-	dir := filepath.Dir(value)
-	prefix := filepath.Base(value)
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if strings.HasPrefix(name, prefix) {
-			completed := filepath.Join(dir, name)
-			m.textInput.SetValue(completed + string(filepath.Separator))
-			m.textInput.CursorEnd()
-			return
-		}
-	}
 }
 
 func (m EditModal) updateBool(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
@@ -333,20 +256,6 @@ func (m EditModal) updateNumber(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 		}
 	case "backspace":
 		m.numberValue = m.numberValue / 10
-	}
-	return m, nil
-}
-
-func (m EditModal) updateSelect(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
-	switch msg.String() {
-	case "up", "k":
-		if m.selectCursor > 0 {
-			m.selectCursor--
-		}
-	case "down", "j":
-		if m.selectCursor < len(m.selectOptions)-1 {
-			m.selectCursor++
-		}
 	}
 	return m, nil
 }
@@ -401,8 +310,6 @@ func (m EditModal) View() string {
 		content = m.viewBool()
 	case ModalNumber:
 		content = m.viewNumber()
-	case ModalSelect:
-		content = m.viewSelect()
 	case ModalMultiSelect:
 		content = m.viewMultiSelect()
 	}
@@ -474,31 +381,6 @@ func (m EditModal) viewNumber() string {
 	help := DimStyle.Render("←/→: adjust  Enter: confirm  Esc: cancel")
 
 	return lipgloss.JoinVertical(lipgloss.Center, display, limits, "", help)
-}
-
-func (m EditModal) viewSelect() string {
-	var lines []string
-
-	for i, opt := range m.selectOptions {
-		prefix := "  "
-		style := ListItemStyle
-		suffix := ""
-
-		if i == m.selectCursor {
-			prefix = "> "
-			style = SelectedItemStyle
-		}
-		if opt == m.selectValue {
-			suffix = " " + SuccessStyle.Render(IconCheck)
-		}
-
-		lines = append(lines, style.Render(prefix+opt+suffix))
-	}
-
-	list := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	help := DimStyle.Render("↑/↓: select  Enter: confirm  Esc: cancel")
-
-	return lipgloss.JoinVertical(lipgloss.Left, list, "", help)
 }
 
 func (m EditModal) viewMultiSelect() string {

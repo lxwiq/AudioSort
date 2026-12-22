@@ -14,7 +14,6 @@ var (
 	// Primary colors
 	ColorPrimary   = lipgloss.Color("#7C3AED") // Purple
 	ColorSecondary = lipgloss.Color("#06B6D4") // Cyan
-	ColorAccent    = lipgloss.Color("#F59E0B") // Amber
 
 	// Status colors
 	ColorSuccess = lipgloss.Color("#10B981") // Green
@@ -26,7 +25,6 @@ var (
 	ColorText      = lipgloss.Color("#E5E7EB") // Light gray
 	ColorTextDim   = lipgloss.Color("#6B7280") // Gray
 	ColorBorder    = lipgloss.Color("#374151") // Dark gray
-	ColorBg        = lipgloss.Color("#111827") // Very dark
 	ColorBgSubtle  = lipgloss.Color("#1F2937") // Dark
 	ColorHighlight = lipgloss.Color("#374151") // Selection bg
 )
@@ -124,12 +122,7 @@ var (
 	ProgressEmptyStyle = lipgloss.NewStyle().
 				Foreground(ColorBorder)
 
-	// Input styles
-	InputStyle = lipgloss.NewStyle().
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(ColorBorder).
-			Padding(0, 1)
-
+	// Input style
 	InputFocusedStyle = lipgloss.NewStyle().
 				BorderStyle(lipgloss.RoundedBorder()).
 				BorderForeground(ColorPrimary).
@@ -165,19 +158,8 @@ const LogoSmall = `█▀█ █░█ █▀▄ █ █▀█ █▀ █▀█ 
 
 // Icons
 const (
-	IconCheck    = "✓"
-	IconCross    = "✗"
-	IconArrow    = "→"
-	IconBullet   = "•"
-	IconPlay     = "▶"
-	IconPause    = "⏸"
-	IconFolder   = "📁"
-	IconBook     = "📚"
-	IconMusic    = "🎵"
-	IconSearch   = "🔍"
-	IconSettings = "⚙"
-	IconCache    = "💾"
-	IconSpinner  = "◐◓◑◒"
+	IconCheck = "✓"
+	IconCross = "✗"
 )
 
 // Helper functions
@@ -186,14 +168,7 @@ func RenderProgressBar(progress float64, width int) string {
 		width = 40
 	}
 
-	filled := int(progress * float64(width))
-	if filled > width {
-		filled = width
-	}
-	if filled < 0 {
-		filled = 0
-	}
-
+	filled := min(max(int(progress*float64(width)), 0), width)
 	empty := width - filled
 
 	fullBar := strings.Repeat("█", filled)

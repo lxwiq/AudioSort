@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -41,12 +41,6 @@ func NewAudible(client *http.Client, region string) *Audible {
 
 // Name returns the source identifier
 func (a *Audible) Name() string { return "audible" }
-
-// Priority returns the source priority (0 = highest: best for audiobooks)
-func (a *Audible) Priority() int { return 0 }
-
-// Supports checks if the source supports the given language
-func (a *Audible) Supports(lang string) bool { return true }
 
 // Search queries the Audible catalog for audiobook metadata.
 func (a *Audible) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
@@ -163,6 +157,5 @@ func largestImage(images map[string]string) string {
 	if best != "" || len(other) == 0 {
 		return best
 	}
-	sort.Strings(other)
-	return strings.TrimSpace(images[other[0]])
+	return strings.TrimSpace(images[slices.Min(other)])
 }

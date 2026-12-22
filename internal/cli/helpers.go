@@ -18,8 +18,9 @@ import (
 // and validates it. Errors are returned rather than replaced by the defaults:
 // silently ignoring a broken config could, for instance, move files that the
 // user asked to copy. An explicitly named file must exist unless allowMissing
-// is set (the config command may be about to create it).
-func loadConfig(allowMissing bool) (*config.Config, error) {
+// is set (the config command may be about to create it). What the config file
+// contains in vain is reported on stderr.
+func loadConfig(stderr io.Writer, allowMissing bool) (*config.Config, error) {
 	if cfgFile != "" {
 		path, err := absPath(cfgFile)
 		if err != nil {
@@ -36,7 +37,14 @@ func loadConfig(allowMissing bool) (*config.Config, error) {
 		// Load and every later Save (e.g. from the config editor) use it.
 		config.SetPath(path)
 	}
-	return config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range cfg.Warnings {
+		fmt.Fprintf(stderr, "warning: %s\n", w)
+	}
+	return cfg, nil
 }
 
 // prepareCache creates the metadata cache directory, which the cache store
@@ -80,14 +88,23 @@ func reportSettings(w io.Writer, cfg *config.Config, extra ...[2]string) {
 		[2]string{"mode", mode},
 		[2]string{"skip existing", fmt.Sprintf("%t", cfg.SkipExisting)},
 		[2]string{"workers", fmt.Sprintf("%d", cfg.ParallelWorkers)},
-		[2]string{"layout", cfg.OutputFormat},
 		[2]string{"sources", listOrNone(cfg.Sources, "all")},
 		[2]string{"outputs", listOrNone(cfg.Outputs, "none")},
 		[2]string{"language", cfg.PreferredLanguage},
 		[2]string{"cache", config.CachePath()},
 	)
+	printSettings(w, rows)
+}
+
+// printSettings prints "name: value" lines. A row without a name continues the
+// one above it.
+func printSettings(w io.Writer, rows [][2]string) {
 	for _, r := range rows {
-		fmt.Fprintf(w, "%-14s %s\n", r[0]+":", r[1])
+		name := r[0]
+		if name != "" {
+			name += ":"
+		}
+		fmt.Fprintf(w, "%-15s %s\n", name, r[1])
 	}
 }
 

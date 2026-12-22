@@ -160,7 +160,7 @@ func TestStore_KeyNormalization(t *testing.T) {
 	if err := store.SetMetadata("Frank Herbert Dune", models.BookMetadata{Title: "Dune v2"}); err != nil {
 		t.Fatal(err)
 	}
-	if meta, _ := store.Stats(); meta != 1 {
+	if meta := store.Count(); meta != 1 {
 		t.Errorf("metadata entries = %d, want 1 (same normalized key)", meta)
 	}
 
@@ -185,7 +185,7 @@ func TestStore_LegacyRawKeyStillReadable(t *testing.T) {
 	if err := store.SetMetadata("Frank Herbert Dune", models.BookMetadata{Title: "New"}); err != nil {
 		t.Fatal(err)
 	}
-	if meta, _ := store.Stats(); meta != 1 {
+	if meta := store.Count(); meta != 1 {
 		t.Errorf("metadata entries = %d, want 1 (legacy key replaced)", meta)
 	}
 	if cached, _ := store.GetMetadata("Frank Herbert Dune"); cached == nil || cached.Metadata.Title != "New" {
@@ -253,7 +253,7 @@ func TestStore_ConcurrentAccess(t *testing.T) {
 					errs <- fmt.Errorf("GetMetadata(%q) = %v, %v", q, cached, ok)
 					return
 				}
-				store.Stats()
+				store.Count()
 			}
 		}()
 	}
@@ -262,7 +262,7 @@ func TestStore_ConcurrentAccess(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	if meta, _ := store.Stats(); meta != perWorker {
+	if meta := store.Count(); meta != perWorker {
 		t.Errorf("metadata entries = %d, want %d", meta, perWorker)
 	}
 }
@@ -289,8 +289,8 @@ func TestStore_CloseIsIdempotent(t *testing.T) {
 	if err := store.SetMetadata("q", models.BookMetadata{}); err == nil {
 		t.Error("SetMetadata() after Close() should fail")
 	}
-	if meta, processed := store.Stats(); meta != 0 || processed != 0 {
-		t.Errorf("Stats() after Close() = %d, %d", meta, processed)
+	if n := store.Count(); n != 0 {
+		t.Errorf("Count() after Close() = %d", n)
 	}
 }
 
@@ -319,17 +319,11 @@ func TestStore_NilStoreIsSafe(t *testing.T) {
 	if err := store.SetMetadata("q", models.BookMetadata{}); err == nil {
 		t.Error("SetMetadata() on nil store should fail")
 	}
-	if store.IsProcessed("/p") {
-		t.Error("IsProcessed() on nil store should be false")
-	}
-	if err := store.MarkProcessed("/a", "/b", "c"); err == nil {
-		t.Error("MarkProcessed() on nil store should fail")
-	}
 	if err := store.Clear(); err == nil {
 		t.Error("Clear() on nil store should fail")
 	}
-	if meta, processed := store.Stats(); meta != 0 || processed != 0 {
-		t.Errorf("Stats() on nil store = %d, %d", meta, processed)
+	if n := store.Count(); n != 0 {
+		t.Errorf("Count() on nil store = %d", n)
 	}
 	if err := store.Close(); err != nil {
 		t.Errorf("Close() on nil store = %v, want nil", err)

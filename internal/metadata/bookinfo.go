@@ -30,16 +30,6 @@ func (b *BookInfo) Name() string {
 	return "bookinfo"
 }
 
-// Priority returns the source priority (lower is higher; see MetadataSource)
-func (b *BookInfo) Priority() int {
-	return 2
-}
-
-// Supports checks if the source supports the given language
-func (b *BookInfo) Supports(lang string) bool {
-	return true
-}
-
 // Search queries BookInfo API for metadata
 func (b *BookInfo) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
 	base := orDefault(b.baseURL, bookInfoBaseURL)
@@ -50,11 +40,7 @@ func (b *BookInfo) Search(ctx context.Context, query string) ([]models.BookMetad
 	searchURL := base + "/search?" + params.Encode()
 
 	var searchResults []struct {
-		BookID int64 `json:"bookId"`
 		WorkID int64 `json:"workId"`
-		Author struct {
-			ID int64 `json:"id"`
-		} `json:"author"`
 	}
 
 	if err := getJSON(ctx, b.client, b.Name(), searchURL, &searchResults); err != nil {
@@ -208,12 +194,12 @@ func seriesPosition(series bookInfoSeries, workID int64) string {
 	return ""
 }
 
-// BookInfo API response structures
+// BookInfo API response structures, reduced to the fields that are used: a
+// field nobody reads could still fail the whole answer by changing type.
 type bookInfoWork struct {
 	ForeignID      int64            `json:"ForeignId"`
 	Title          string           `json:"Title"`
 	FullTitle      string           `json:"FullTitle"`
-	ReleaseDate    string           `json:"ReleaseDate"`
 	ReleaseDateRaw string           `json:"ReleaseDateRaw"`
 	Genres         []string         `json:"Genres"`
 	Books          []bookInfoBook   `json:"Books"`
@@ -222,27 +208,21 @@ type bookInfoWork struct {
 }
 
 type bookInfoBook struct {
-	ForeignID    int64                 `json:"ForeignId"`
 	ASIN         string                `json:"Asin"`
 	Description  string                `json:"Description"`
 	ISBN13       string                `json:"Isbn13"`
-	Title        string                `json:"Title"`
 	Language     string                `json:"Language"`
-	Format       string                `json:"Format"`
 	Publisher    string                `json:"Publisher"`
 	ImageURL     string                `json:"ImageUrl"`
-	NumPages     int                   `json:"NumPages"`
 	Contributors []bookInfoContributor `json:"Contributors"`
 }
 
 type bookInfoContributor struct {
-	ForeignID int64  `json:"ForeignId"`
-	Role      string `json:"Role"`
-	Name      string `json:"Name,omitempty"`
+	Role string `json:"Role"`
+	Name string `json:"Name"`
 }
 
 type bookInfoSeries struct {
-	ForeignID int64                `json:"ForeignId"`
 	Title     string               `json:"Title"`
 	LinkItems []bookInfoSeriesLink `json:"LinkItems"`
 }
@@ -254,8 +234,5 @@ type bookInfoSeriesLink struct {
 }
 
 type bookInfoAuthor struct {
-	ForeignID   int64  `json:"ForeignId"`
-	Name        string `json:"Name"`
-	Description string `json:"Description"`
-	ImageURL    string `json:"ImageUrl"`
+	Name string `json:"Name"`
 }

@@ -12,18 +12,24 @@ import (
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"audiosort/internal/release"
+
+	"go.yaml.in/yaml/v3"
 )
 
 type Config struct {
 	Sources           []string `yaml:"sources"`
-	OutputFormat      string   `yaml:"output_format"`
 	Outputs           []string `yaml:"outputs"`
 	DefaultOutput     string   `yaml:"default_output"`
 	CopyMode          bool     `yaml:"copy_mode"`
 	ParallelWorkers   int      `yaml:"parallel_workers"`
 	SkipExisting      bool     `yaml:"skip_existing"`
 	PreferredLanguage string   `yaml:"preferred_language"`
+	Acquire           Acquire  `yaml:"acquire"`
+
+	// Warnings tells what LoadFile accepted but ignored, for the user to see. It
+	// is not a setting.
+	Warnings []string `yaml:"-"`
 }
 
 // Bounds accepted for parallel_workers.
@@ -37,11 +43,6 @@ const (
 // single source of truth shared by the config defaults and the TUI editor.
 var AvailableSources = []string{"audible", "bookinfo", "googlebooks", "openlibrary"}
 
-// AvailableFormats is the canonical list of path-layout presets exposed in the
-// UI. These drive the folder pattern only; sidecar files are controlled
-// separately by Outputs.
-var AvailableFormats = []string{"audiobookshelf", "plex"}
-
 // AvailableOutputs is the canonical list of sidecar files the pipeline can emit
 // next to each organized book.
 var AvailableOutputs = []string{"opf", "cover", "json"}
@@ -52,13 +53,13 @@ func DefaultConfig() *Config {
 
 	return &Config{
 		Sources:           append([]string(nil), AvailableSources...),
-		OutputFormat:      "audiobookshelf",
 		Outputs:           []string{"opf", "cover"},
 		DefaultOutput:     defaultOutput,
 		CopyMode:          false,
 		ParallelWorkers:   4,
 		SkipExisting:      true,
 		PreferredLanguage: "fr",
+		Acquire:           defaultAcquire(),
 	}
 }
 
@@ -79,6 +80,18 @@ func EnsureCacheDir() error {
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}
 	return nil
+}
+
+// StateDir returns the directory holding what the commands remember between
+// runs (search history, queue, original chapters). Unlike CachePath it has no
+// fallback: with a state kept somewhere else, a scheduled run would forget
+// what it has already requested.
+func StateDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to locate the state directory: %w", err)
+	}
+	return filepath.Join(home, ".local", "state", "audiosort"), nil
 }
 
 // ExpandHome replaces a leading "~" or "~/" in path with the user's home
@@ -110,14 +123,6 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	if !slices.Contains(AvailableFormats, c.OutputFormat) {
-		msg := fmt.Sprintf("output_format: unknown format %q (valid: %s)", c.OutputFormat, strings.Join(AvailableFormats, ", "))
-		if c.OutputFormat == "json" || c.OutputFormat == "all" {
-			msg += `; sidecar files are now chosen with the "outputs" key (opf, cover, json)`
-		}
-		errs = append(errs, errors.New(msg))
-	}
-
 	for _, o := range c.Outputs {
 		if !slices.Contains(AvailableOutputs, o) {
 			errs = append(errs, fmt.Errorf("outputs: unknown output %q (valid: %s)", o, strings.Join(AvailableOutputs, ", ")))
@@ -140,6 +145,8 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("preferred_language %q is not a language code (e.g. en, fr, en-GB)", c.PreferredLanguage))
 	}
 
+	errs = append(errs, c.Acquire.validate()...)
+
 	return errors.Join(errs...)
 }
 
@@ -149,19 +156,18 @@ func (c *Config) Validate() error {
 func (c *Config) normalize() {
 	c.Sources = normalizeNames(c.Sources)
 	c.Outputs = normalizeNames(c.Outputs)
-	c.OutputFormat = strings.ToLower(strings.TrimSpace(c.OutputFormat))
 	c.PreferredLanguage = strings.TrimSpace(c.PreferredLanguage)
+	// "Français" is "fr". A code is kept as written: its region counts.
+	if code := release.LanguageCode(c.PreferredLanguage); len(code) == 2 && !strings.ContainsAny(c.PreferredLanguage, "-_ ") {
+		c.PreferredLanguage = code
+	}
 	c.DefaultOutput = ExpandHome(strings.TrimSpace(c.DefaultOutput))
+	c.Acquire.normalize()
 }
 
 // legacySources are source names that earlier AudioSort versions wrote into
 // config files but that never had an implementation; they were ignored then.
 var legacySources = []string{"bnf"}
-
-// legacyFormats are output_format values earlier versions offered before
-// sidecar files moved to the "outputs" key. The folder layout they produced is
-// the audiobookshelf one.
-var legacyFormats = []string{"json", "all"}
 
 // migrateLegacy rewrites values saved by earlier versions so their config
 // files keep loading with the behavior they had, instead of failing
@@ -171,9 +177,6 @@ func (c *Config) migrateLegacy() {
 		c.Sources = slices.DeleteFunc(c.Sources, func(s string) bool {
 			return slices.Contains(legacySources, s)
 		})
-	}
-	if slices.Contains(legacyFormats, c.OutputFormat) {
-		c.OutputFormat = "audiobookshelf"
 	}
 }
 
@@ -227,6 +230,13 @@ func Load() (*Config, error) {
 	return LoadFile(path)
 }
 
+// configFile is a config with the keys that no longer exist. They are declared
+// here so that old files keep loading, and only here so that a save drops them.
+type configFile struct {
+	*Config      `yaml:",inline"`
+	OutputFormat yaml.Node `yaml:"output_format"`
+}
+
 // LoadFile reads the YAML config file at path on top of the defaults, so keys
 // absent from the file keep their default value. A missing file yields the
 // defaults. Malformed YAML, unknown keys (usually typos) and invalid values are
@@ -242,10 +252,19 @@ func LoadFile(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
+	file := configFile{Config: cfg}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) { // io.EOF: empty file
+	if err := dec.Decode(&file); err != nil && !errors.Is(err, io.EOF) { // io.EOF: empty file
+		if strings.Contains(err.Error(), "into time.Duration") {
+			err = fmt.Errorf("%w\n(a duration is a number with a unit, such as 12s or 1m30s)", err)
+		}
 		return nil, fmt.Errorf("invalid config file %s: %w", path, err)
+	}
+
+	if !file.OutputFormat.IsZero() {
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: output_format is ignored and can be removed, "+
+			"the folder layout is always detected", path))
 	}
 
 	cfg.normalize()

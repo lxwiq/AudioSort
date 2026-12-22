@@ -311,9 +311,8 @@ func collectAudioFiles(dirPath string, entries []fs.DirEntry) []models.AudioFile
 		}
 
 		audioFiles = append(audioFiles, models.AudioFile{
-			Path:     fullPath,
-			Size:     info.Size(),
-			Duration: 0, // Duration will be extracted later if needed
+			Path: fullPath,
+			Size: info.Size(),
 		})
 	}
 	return audioFiles

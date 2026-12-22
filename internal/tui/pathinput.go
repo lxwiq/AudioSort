@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -91,8 +90,7 @@ func (m PathInputModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 			}
 
 		case "tab":
-			// Simple tab completion - find matching directories
-			m.autocomplete()
+			completeDir(&m.input)
 			return m.clearErrIfEdited(before), nil
 		}
 	}
@@ -145,43 +143,4 @@ func (m PathInputModel) View() string {
 
 	content := lipgloss.JoinVertical(lipgloss.Left, sections...)
 	return AppStyle.Width(m.width).Height(m.height).Render(content)
-}
-
-// autocomplete tries to complete the current path
-func (m *PathInputModel) autocomplete() {
-	path := m.input.Value()
-	if path == "" {
-		return
-	}
-
-	path = expandHome(path)
-
-	// Get directory and prefix
-	dir := filepath.Dir(path)
-	prefix := filepath.Base(path)
-
-	// If path ends with separator, list that directory
-	if path[len(path)-1] == filepath.Separator {
-		dir = path
-		prefix = ""
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-
-	// Find first matching directory
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if prefix == "" || len(name) >= len(prefix) && name[:len(prefix)] == prefix {
-			completed := filepath.Join(dir, name)
-			m.input.SetValue(completed + string(filepath.Separator))
-			m.input.CursorEnd()
-			return
-		}
-	}
 }

@@ -20,20 +20,19 @@ type Writer interface {
 
 // PipelineOptions configures the pipeline execution
 type PipelineOptions struct {
-	SourcePath string
-	DestPath   string
-	Pattern    Pattern
-	Workers    int
-	CopyMode   bool
-	SkipExist  bool
-	DryRun     bool
-	Fetcher    *metadata.Fetcher
-	Writers    []Writer
+	DestPath  string
+	Pattern   Pattern
+	Workers   int
+	CopyMode  bool
+	SkipExist bool
+	DryRun    bool
+	Fetcher   *metadata.Fetcher
+	Writers   []Writer
 }
 
-// Pipeline orchestrates the entire audiobook processing workflow
+// Pipeline processes scanned audiobooks: fetch metadata -> organize -> write
+// outputs
 type Pipeline struct {
-	scanner   *Scanner
 	fetcher   *metadata.Fetcher
 	organizer *Organizer
 	detector  *Detector
@@ -46,7 +45,6 @@ type Pipeline struct {
 func NewPipeline(opts PipelineOptions) *Pipeline {
 	workers := clampWorkers(opts.Workers)
 
-	scanner := NewScanner(workers)
 	detector := NewDetector()
 
 	// Detect pattern if not explicitly set
@@ -61,7 +59,6 @@ func NewPipeline(opts PipelineOptions) *Pipeline {
 	}
 
 	return &Pipeline{
-		scanner:   scanner,
 		fetcher:   opts.Fetcher,
 		organizer: organizer,
 		detector:  detector,
@@ -78,12 +75,9 @@ type ProgressUpdate struct {
 }
 
 // ProcessBooks runs the metadata/organize stages over an already-scanned set of
-// audiobooks, instead of re-scanning the source. It honours the caller's
-// selection and streams a ProgressUpdate after each book completes (when
-// progress is non-nil). The progress channel is closed before returning.
-//
-// Run is intentionally left untouched so the CLI path keeps its scan-everything
-// behaviour.
+// audiobooks. It honours the caller's selection and streams a ProgressUpdate
+// after each book completes (when progress is non-nil). The progress channel is
+// closed before returning.
 func (p *Pipeline) ProcessBooks(ctx context.Context, books []models.Audiobook, progress chan<- ProgressUpdate) *models.Summary {
 	start := time.Now()
 	total := len(books)
@@ -133,27 +127,6 @@ func (p *Pipeline) ProcessBooks(ctx context.Context, books []models.Audiobook, p
 	return summary
 }
 
-// Run executes the full pipeline: scan -> fetch metadata -> organize -> write outputs
-func (p *Pipeline) Run(ctx context.Context, sourcePath string) (*models.Summary, error) {
-	start := time.Now()
-
-	// Phase 1: Scan for audiobooks
-	audiobookChan, err := p.scanner.Scan(ctx, sourcePath)
-	if err != nil {
-		return nil, err
-	}
-
-	// Phase 2 & 3: Fetch metadata and organize (in parallel using worker pool)
-	results := p.processAudiobooks(ctx, audiobookChan)
-
-	// Phase 4: Collect and summarize results
-	summary := p.collectResults(results)
-	sortSummary(summary)
-	summary.Duration = time.Since(start)
-
-	return summary, nil
-}
-
 // processAudiobooks processes audiobooks through the metadata fetching and organization stages.
 // The caller must drain the returned channel until it is closed.
 func (p *Pipeline) processAudiobooks(ctx context.Context, audiobookChan <-chan models.Audiobook) <-chan models.Result {
@@ -164,12 +137,8 @@ func (p *Pipeline) processAudiobooks(ctx context.Context, audiobookChan <-chan m
 	workerChan := make(chan models.Audiobook, p.workers)
 
 	// Start workers
-	for i := 0; i < p.workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			p.worker(ctx, workerChan, results)
-		}()
+	for range p.workers {
+		wg.Go(func() { p.worker(ctx, workerChan, results) })
 	}
 
 	// Feed workers
@@ -278,15 +247,6 @@ func (p *Pipeline) processOne(ctx context.Context, book *models.Audiobook) model
 		Error:     nil,
 		Duration:  time.Since(start),
 	}
-}
-
-// collectResults aggregates processing results into a summary
-func (p *Pipeline) collectResults(results <-chan models.Result) *models.Summary {
-	summary := &models.Summary{}
-	for result := range results {
-		tally(summary, result)
-	}
-	return summary
 }
 
 // sortSummary puts the summary's result lists in path order: the workers

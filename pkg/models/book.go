@@ -1,9 +1,6 @@
 package models
 
-import (
-	"strings"
-	"time"
-)
+import "strings"
 
 const UnknownAuthor = "_unknown_"
 
@@ -29,24 +26,12 @@ type BookMetadata struct {
 // when there is none. Blank entries, as some metadata sources return, are
 // skipped so they cannot turn into an empty folder name.
 func (b BookMetadata) PrimaryAuthor() string {
-	if author := firstNonBlank(b.Authors); author != "" {
-		return author
-	}
-	return UnknownAuthor
-}
-
-// PrimaryNarrator returns the first non-blank narrator (trimmed), or "".
-func (b BookMetadata) PrimaryNarrator() string {
-	return firstNonBlank(b.Narrators)
-}
-
-func firstNonBlank(values []string) string {
-	for _, v := range values {
-		if v = strings.TrimSpace(v); v != "" {
-			return v
+	for _, author := range b.Authors {
+		if author = strings.TrimSpace(author); author != "" {
+			return author
 		}
 	}
-	return ""
+	return UnknownAuthor
 }
 
 type Audiobook struct {
@@ -68,9 +53,8 @@ type Probe struct {
 }
 
 type AudioFile struct {
-	Path     string        `json:"path"`
-	Size     int64         `json:"size"`
-	Duration time.Duration `json:"duration"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 type Status string
