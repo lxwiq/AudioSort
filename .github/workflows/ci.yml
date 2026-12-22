@@ -1,54 +1,119 @@
 name: CI
 
+# Runs on pull requests and every week on main, so that a vulnerability
+# published after the last push still shows up. A push to main runs these jobs
+# through release.yml, which publishes nothing unless all of them pass.
+#
+# release.yml grants this workflow "contents: read" only: a job that needs more
+# belongs in security.yml, otherwise GitHub refuses to start the release run.
+
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_call:
+
+permissions: {}
+
+env:
+  # The minor version of go.mod, always at its newest patch release: Go fixes
+  # standard library vulnerabilities in patch releases, and "go-version-file"
+  # would install exactly the (older) patch written in go.mod.
+  # release.yml must use the same version.
+  GO_VERSION: "1.27.x"
 
 jobs:
-  build:
-    name: Build & Test
+  test:
+    name: Build & test
     runs-on: ubuntu-latest
-
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
-          cache: true
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
 
-      - name: Download dependencies
-        run: go mod download
+      - name: Verify dependencies
+        run: |
+          go mod verify
+          go mod tidy -diff
 
       - name: Build
-        run: go build -v ./...
+        run: go build ./...
+
+      - name: Vet the Windows build
+        env:
+          GOOS: windows
+        run: go vet ./...
 
       - name: Test
-        run: go test -v ./...
+        run: go test -race ./...
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
-
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
-          cache: true
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
-          version: latest
-          # Compile golangci-lint from source with the runner's Go toolchain so
-          # it always supports the Go version targeted in go.mod (a prebuilt
-          # binary built with an older Go refuses to lint newer-Go modules).
+          version: v2.16.0
+          # Compile golangci-lint from source with the Go version above so it
+          # always supports the version targeted in go.mod (a prebuilt binary
+          # built with an older Go refuses to lint newer-Go modules).
           install-mode: goinstall
+
+  vulnerabilities:
+    name: Vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      # go.dev lists the releases of the minor versions that still get security
+      # fixes (the last two).
+      - name: Check that the Go version is still supported
+        run: |
+          set -euo pipefail
+          minor="$(go env GOVERSION | cut -d. -f1,2)"
+          supported="$(curl -fsSL --retry 3 'https://go.dev/dl/?mode=json' | jq -r '[.[].version] | join(" ")')"
+          if [[ " $supported" != *" ${minor}."* ]]; then
+            echo "::error::${minor} no longer gets security fixes (supported: ${supported})"
+            exit 1
+          fi
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

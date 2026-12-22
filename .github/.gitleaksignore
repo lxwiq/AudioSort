@@ -1,0 +1,6 @@
+# Findings of the "Secrets" job (security.yml) that have been reviewed, by
+# fingerprint. A key listed here is still public in the git history: ignoring it
+# is only right once it is known to be a sample or has been revoked.
+
+# WorldCat key marked "Demo key" in the former Python version, since removed.
+2b460ceaa2b52f26330099d68b3abf34bec770db:AudioSort/metadata_sources.py:generic-api-key:519

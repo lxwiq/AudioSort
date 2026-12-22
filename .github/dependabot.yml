@@ -1,0 +1,24 @@
+version: 2
+
+# One grouped pull request a week per ecosystem. The cooldown leaves a week for
+# a bad or compromised release to be noticed; security updates ignore it.
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go-modules:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
