@@ -2,33 +2,14 @@
 
 This document provides the complete technical specification for implementing AudioSort in Go.
 
-> **Status: original implementation plan, kept for history.** The code has since diverged; the
-> [README](../../README.md) and the code are authoritative. Main differences:
+> **Status (December 2026): historical, not maintained.** This is the plan the first Go version was written from. The
+> split into `cli`, `tui`, `core`, `metadata`, `output`, `cache`, `config` and `pkg/models` is still the one in use, but
+> the code listings, dependencies, data models, flags and settings below are out of date, and some planned parts were
+> never built (the BnF source, the `ui` command, `scan --dry-run` and `--force`). The acquisition half (`complete`,
+> `latest`, `queue`, `chapters`, `relay`) came later and is not covered.
 >
-> - **Toolchain and dependencies**: `go.mod` requires Go 1.26.3. Dependencies are Bubble Tea,
->   Bubbles and Lip Gloss (Charm), Cobra, bbolt, `gopkg.in/yaml.v3` and `github.com/dhowden/tag`
->   (embedded tag reading); `golang.org/x/sync` is not used. See `go.mod` for versions.
-> - **Layout**: there is no `internal/cli/ui.go`; the CLI also has `cache.go` and `helpers.go`.
->   `internal/tui` is a single flat package (no `models/`, `views/`, `components/` sub-packages).
->   `internal/core` also has `build.go` (pipeline/fetcher factories); `internal/metadata` has
->   `audible.go` and `bookinfo.go` but no `bnf.go`.
-> - **CLI**: commands are `scan`, `search`, `config` and `cache` (no `ui`); running `audiosort`
->   without arguments opens the menu. Every command opens the TUI. `scan` has `--output/-o`,
->   `--format`, `--copy` and `--workers` (no `--dry-run` or `--force`: dry-run is toggled with `d`
->   on the scan screen). Global flags are `--config` and `--verbose/-v`.
-> - **Metadata sources**: `audible`, `bookinfo`, `googlebooks`, `openlibrary` (no BnF); the
->   fetcher also works without a cache (nil store).
-> - **Config**: adds `outputs` (sidecar files: `opf`, `cover`, `json`); `output_format` accepts
->   only the layout presets `audiobookshelf` and `plex`. Defaults: all four sources,
->   `default_output: ~/Audiobooks-organized`, `preferred_language: fr`, `outputs: [opf, cover]`.
->   Values are validated and unknown keys rejected on load.
-> - **Models**: `Audiobook.Error` is a string, `Audiobook` has a `Probe` (embedded tags) and JSON
->   tags, and `Result.Success` is a method rather than a field.
->   `Pattern` is a string type (`author/title`, `author/series/title`, `title`, `series/title`)
->   rather than a template struct.
-> - **Output writers**: `Write(ctx, book, destPath)` (see `internal/output`); files are written
->   atomically. The OPF writer emits one `dc:creator` per author/narrator with `opf:role`
->   `aut`/`nrt`, plus `dc:identifier` (ISBN/ASIN), `dc:description` and calibre series meta tags.
+> Read the [README](../../README.md), the [configuration reference](../configuration.md), the
+> [output files](../output-files.md) and the [matching rules](../matching.md) instead. The code has the last word.
 
 ## Project Structure
 

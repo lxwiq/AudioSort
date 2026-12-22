@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 196 44" role="img" aria-label="AudioSort">
+<defs><linearGradient id="disc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9B6BFF"/><stop offset="1" stop-color="#5B21B6"/></linearGradient></defs>
+<g transform="scale(.0859375)">
+<circle cx="256" cy="256" r="256" fill="#262338"/>
+<circle cx="256" cy="256" r="224" fill="url(#disc)"/>
+<path fill="none" stroke="#FFF" stroke-width="28" stroke-linecap="round" d="M106 300v-48a150 150 0 0 1 300 0v48"/>
+<path fill="#FFF" d="M104 262h4a26 26 0 0 1 26 26v56a26 26 0 0 1-26 26h-4a26 26 0 0 1-26-26v-56a26 26 0 0 1 26-26zM404 262h4a26 26 0 0 1 26 26v56a26 26 0 0 1-26 26h-4a26 26 0 0 1-26-26v-56a26 26 0 0 1 26-26z"/>
+<path fill="#FFF" d="M152 272v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM152 282h46v95a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+<path fill="#FFF" d="M206 234v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM206 244h46v133a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+<path fill="#FBBF24" d="M260 194v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM260 204h46v155a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+<path fill="#FFF" d="M314 254v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM314 264h46v113a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+</g>
+<g transform="translate(15.5 1)">
+<g transform="translate(39.5)"><path fill="#F3F4F6" d="M0 32 8 10h5l8 22h-4.5l-1.7-4.8H6.2L4.5 32zM7.6 23.4h5.8L10.5 15z"/></g>
+<g transform="translate(62.1)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M2 16v9a5 5 0 0 0 10 0V16M12 16v16"/></g>
+<g transform="translate(78.3)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M2 24a6 6 0 0 0 12 0a6 6 0 0 0-12 0zM14 9v23"/></g>
+<g transform="translate(97.3)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M2 16v16"/><path fill="#F59E0B" d="M0 9h4v4H0z"/></g>
+<g transform="translate(103.5)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M2 24a6 6 0 0 0 12 0a6 6 0 0 0-12 0z"/></g>
+<g transform="translate(121.5)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M13.4 15.8C12.5 13.4 10.6 12 7.9 12 4.7 12 2.5 13.7 2.5 16.3c0 2.900 2.500 3.700 5.400 4.300C11.100 21.300 13.800 22.300 13.800 25.300 13.800 28.200 11.400 30 8.100 30 5 30 2.700 28.500 1.900 25.900"/></g>
+<g transform="translate(138.9)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M2 24a6 6 0 0 0 12 0a6 6 0 0 0-12 0z"/></g>
+<g transform="translate(157.5)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M2 16v16M2 24.500C2 20.200 4.500 18 9 18"/></g>
+<g transform="translate(168.3)"><path fill="none" stroke="#F3F4F6" stroke-width="4" d="M4.500 11.500V26a4 4 0 0 0 4 4H11M0 18h11"/></g>
+</g>
+</svg>
