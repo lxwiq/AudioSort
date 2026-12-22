@@ -4,3 +4,6 @@
 
 # WorldCat key marked "Demo key" in the former Python version, since removed.
 2b460ceaa2b52f26330099d68b3abf34bec770db:AudioSort/metadata_sources.py:generic-api-key:519
+
+# Made-up key of the test that checks that secrets are never printed.
+023ba0df589341a7f08094a974a7bd783fb1c1c0:internal/httpjson/redact_test.go:generic-api-key:18
