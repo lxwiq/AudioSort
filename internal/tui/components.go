@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/lipgloss/v2"
 )
 
 // Header renders the app header with logo
@@ -15,6 +16,8 @@ func Header(width int, title string) string {
 
 	content := lipgloss.JoinVertical(lipgloss.Left, logo, subtitle)
 
+	// lipgloss v2 Width is the outer width (border included), so the box
+	// exactly fills AppStyle's content area (width minus its 2+2 padding).
 	return BoxStyle.Width(width - 4).Render(content)
 }
 
@@ -63,12 +66,43 @@ func Alert(alertType, message string) string {
 	)
 }
 
-// Spinner creates a new spinner model
+// NewSpinner creates a new spinner model
 func NewSpinner() spinner.Model {
-	s := spinner.New()
-	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(ColorPrimary)
-	return s
+	return spinner.New(
+		spinner.WithSpinner(spinner.Dot),
+		spinner.WithStyle(lipgloss.NewStyle().Foreground(ColorPrimary)),
+	)
+}
+
+// NewTextInput creates a text input styled for both dark and light terminals.
+//
+// bubbles v2 defaults textinput to DefaultDarkStyles, which paints the prompt
+// and cursor in ANSI 7 (light gray): nearly invisible on a light background.
+// bubbles v1 left them in the terminal's own colors, so that look is pinned
+// here explicitly (see textInputStyles).
+func NewTextInput() textinput.Model {
+	ti := textinput.New()
+	ti.SetStyles(textInputStyles())
+	return ti
+}
+
+// textInputStyles mirrors the bubbles v1 textinput defaults: prompt and text
+// in the terminal's default foreground, placeholder and suggestions in ANSI
+// 240, and a blinking reverse-video cursor. A nil cursor color renders with the
+// default foreground, so the cursor stays visible on any background.
+func textInputStyles() textinput.Styles {
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	state := textinput.StyleState{
+		Text:        lipgloss.NewStyle(),
+		Placeholder: dim,
+		Suggestion:  dim,
+		Prompt:      lipgloss.NewStyle(),
+	}
+	return textinput.Styles{
+		Focused: state,
+		Blurred: state,
+		Cursor:  textinput.CursorStyle{Blink: true},
+	}
 }
 
 // SpinnerWithText renders a spinner with text

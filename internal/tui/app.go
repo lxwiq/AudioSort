@@ -10,15 +10,17 @@ import (
 	"audiosort/internal/core"
 	"audiosort/pkg/models"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // subView is the common contract implemented by every screen. It mirrors the
 // Elm-style tea.Model but Update returns a subView (so the root can hold the
 // active screen without per-type assertions) and SetSize lets the root push
-// the authoritative terminal dimensions down at creation time.
+// the authoritative terminal dimensions down at creation time. View returns
+// the rendered content only; the root model wraps it in a tea.View (see
+// newView), which is where terminal features such as the alt screen live.
 type subView interface {
 	Init() tea.Cmd
 	Update(tea.Msg) (subView, tea.Cmd)
@@ -30,12 +32,13 @@ type subView interface {
 // a CLI sub-command. There is no menu in that mode, so backToMenuMsg and
 // quitMsg both become tea.Quit.
 type standaloneModel struct {
-	sub subView
+	sub    subView
+	height int // terminal height from the last WindowSizeMsg (0 until known)
 }
 
 // newStandaloneProgram builds a program that runs a single sub-view directly.
-func newStandaloneProgram(sub subView) *tea.Program {
-	return newProgram(standaloneModel{sub: sub})
+func newStandaloneProgram(sub subView, opts ...tea.ProgramOption) *tea.Program {
+	return newProgram(standaloneModel{sub: sub}, opts...)
 }
 
 func (s standaloneModel) Init() tea.Cmd { return s.sub.Init() }
@@ -43,9 +46,10 @@ func (s standaloneModel) Init() tea.Cmd { return s.sub.Init() }
 func (s standaloneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		s.height = msg.Height
 		s.sub = s.sub.SetSize(msg.Width, msg.Height)
 		return s, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return s, tea.Quit
 		}
@@ -58,7 +62,7 @@ func (s standaloneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return s, cmd
 }
 
-func (s standaloneModel) View() string { return s.sub.View() }
+func (s standaloneModel) View() tea.View { return newView(s.sub.View(), s.height) }
 
 // state represents the current state of the scan view
 type state int
@@ -90,6 +94,9 @@ type ScanModel struct {
 
 	// Shared cache handle (owned by the root model / standalone entry point)
 	cache *cache.Store
+	// cacheNotice explains why the cache could not be opened ("" when it is
+	// open or was not needed).
+	cacheNotice string
 
 	// Cancellation for the in-flight scan / processing run. Stored on the model
 	// (copied by closure across Update copies, which all share one cancel func)
@@ -102,7 +109,6 @@ type ScanModel struct {
 	dryRun   bool // when true, simulate processing without moving any files
 
 	// Processing state
-	progress       float64
 	processedCount int
 	progressCh     chan core.ProgressUpdate
 	summary        *models.Summary
@@ -154,7 +160,7 @@ func (m ScanModel) SetSize(width, height int) subView {
 // Update handles messages and updates the model
 func (m ScanModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKeyPress(msg)
 
 	case spinner.TickMsg:
@@ -170,9 +176,6 @@ func (m ScanModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 
 	case processProgressMsg:
 		m.processedCount = msg.current
-		if msg.total > 0 {
-			m.progress = float64(msg.current) / float64(msg.total)
-		}
 		// Keep listening for the next update until the channel closes.
 		return m, listenProgress(m.progressCh)
 	}
@@ -201,7 +204,7 @@ func (m ScanModel) View() string {
 }
 
 // handleKeyPress processes keyboard input based on current state
-func (m ScanModel) handleKeyPress(msg tea.KeyMsg) (subView, tea.Cmd) {
+func (m ScanModel) handleKeyPress(msg tea.KeyPressMsg) (subView, tea.Cmd) {
 	// Global keys
 	switch msg.String() {
 	case "q", "esc":
@@ -225,7 +228,7 @@ func (m ScanModel) handleKeyPress(msg tea.KeyMsg) (subView, tea.Cmd) {
 }
 
 // handleReadyKeys processes keys in the ready state
-func (m ScanModel) handleReadyKeys(msg tea.KeyMsg) (subView, tea.Cmd) {
+func (m ScanModel) handleReadyKeys(msg tea.KeyPressMsg) (subView, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.cursor > 0 {
@@ -235,10 +238,14 @@ func (m ScanModel) handleReadyKeys(msg tea.KeyMsg) (subView, tea.Cmd) {
 		if m.cursor < len(m.books)-1 {
 			m.cursor++
 		}
-	case " ":
-		m.selected[m.cursor] = !m.selected[m.cursor]
+	case "space":
+		if m.cursor < len(m.books) { // false when no book was found
+			m.selected[m.cursor] = !m.selected[m.cursor]
+		}
 	case "a":
-		allSelected := len(m.selected) == len(m.books)
+		// Count true entries: toggling a book off leaves a false entry in the
+		// map, so len(m.selected) would wrongly report "all selected".
+		allSelected := m.selectedCount() == len(m.books)
 		m.selected = make(map[int]bool)
 		if !allSelected {
 			for i := range m.books {
@@ -293,12 +300,13 @@ func (m ScanModel) handleProcessComplete(msg processCompleteMsg) (subView, tea.C
 	return m, nil
 }
 
-// selectedBooks returns the audiobooks the user has selected for processing.
+// selectedBooks returns the audiobooks the user has selected for processing,
+// in list order (not the selection map's random iteration order).
 func (m ScanModel) selectedBooks() []models.Audiobook {
 	var books []models.Audiobook
-	for i, selected := range m.selected {
-		if selected && i >= 0 && i < len(m.books) {
-			books = append(books, m.books[i])
+	for i, book := range m.books {
+		if m.selected[i] {
+			books = append(books, book)
 		}
 	}
 	return books
@@ -323,12 +331,11 @@ func (m ScanModel) startProcessing() (subView, tea.Cmd) {
 	}
 
 	m.state = stateProcessing
-	m.progress = 0.0
 
 	// Presentation no longer assembles sources/cache itself: the factory in
 	// internal/core does it, reusing the shared cache handle.
 	fetcher := core.BuildFetcher(m.config, m.cache)
-	m.pipeline = core.BuildPipeline(m.config, m.sourcePath, m.destPath, fetcher, m.dryRun)
+	m.pipeline = core.BuildPipeline(m.config, m.destPath, fetcher, m.dryRun)
 
 	// Buffer the channel for the whole run so the pipeline never blocks on a
 	// slow UI consumer; listenProgress drains it at the UI's pace.
@@ -371,6 +378,9 @@ func (m ScanModel) viewBookList() string {
 	if m.dryRun {
 		sections = append(sections, WarningStyle.Render("DRY RUN: files will NOT be moved (press d to toggle)"))
 	}
+	if m.cacheNotice != "" {
+		sections = append(sections, renderCacheNotice(m.cacheNotice, m.width))
+	}
 	sections = append(sections, "")
 
 	// Book list
@@ -402,20 +412,14 @@ func (m ScanModel) renderBookList() string {
 	}
 
 	var lines []string
-	maxVisible := m.height - 15
-	if maxVisible < 5 {
-		maxVisible = 5
-	}
+	maxVisible := max(m.height-15, 5)
 
 	start := 0
 	if m.cursor >= maxVisible {
 		start = m.cursor - maxVisible + 1
 	}
 
-	end := start + maxVisible
-	if end > len(m.books) {
-		end = len(m.books)
-	}
+	end := min(start+maxVisible, len(m.books))
 
 	for i := start; i < end; i++ {
 		book := m.books[i]
@@ -499,39 +503,25 @@ func (m ScanModel) viewDone() string {
 		summaryLines = append(summaryLines, SuccessStyle.Render(fmt.Sprintf("%s Processed: %d", IconCheck, m.summary.Processed)))
 		summaryLines = append(summaryLines, WarningStyle.Render(fmt.Sprintf("! Skipped:   %d", m.summary.Skipped)))
 		summaryLines = append(summaryLines, ErrorMsgStyle.Render(fmt.Sprintf("%s Errors:    %d", IconCross, m.summary.Errors)))
+		if m.summary.Warnings > 0 {
+			summaryLines = append(summaryLines, WarningStyle.Render(fmt.Sprintf("! Warnings:  %d", m.summary.Warnings)))
+		}
 		summaryLines = append(summaryLines, "")
 		summaryLines = append(summaryLines, DimStyle.Render(fmt.Sprintf("Total: %d in %s", m.summary.Total, m.summary.Duration.Round(1e9).String())))
 
 		content := lipgloss.JoinVertical(lipgloss.Left, summaryLines...)
-		sections = append(sections, BoxStyle.Width(m.width-6).Render(content))
+		sections = append(sections, BoxStyle.Width(m.width-4).Render(content))
 
 		// Show error details if any
 		if len(m.summary.Failures) > 0 {
-			sections = append(sections, "")
-			sections = append(sections, TitleStyle.Render("Error Details"))
-			sections = append(sections, "")
+			sections = append(sections, m.renderResultDetails("Error Details", m.summary.Failures,
+				ErrorMsgStyle, IconCross, "errors", func(r models.Result) []error { return []error{r.Error} })...)
+		}
 
-			maxErrors := 10 // Limit to avoid overflow
-			for i, failure := range m.summary.Failures {
-				if i >= maxErrors {
-					remaining := len(m.summary.Failures) - maxErrors
-					sections = append(sections, DimStyle.Render(fmt.Sprintf("  ... and %d more errors", remaining)))
-					break
-				}
-
-				bookName := "Unknown"
-				if failure.Audiobook != nil && failure.Audiobook.Path != "" {
-					bookName = filepath.Base(failure.Audiobook.Path)
-				}
-
-				errMsg := "Unknown error"
-				if failure.Error != nil {
-					errMsg = failure.Error.Error()
-				}
-
-				sections = append(sections, ErrorMsgStyle.Render(fmt.Sprintf("  %s %s", IconCross, bookName)))
-				sections = append(sections, DimStyle.Render(fmt.Sprintf("    %s", truncate(errMsg, m.width-10))))
-			}
+		// Then the books whose sidecar files could not all be written.
+		if len(m.summary.Warned) > 0 {
+			sections = append(sections, m.renderResultDetails("Warning Details", m.summary.Warned,
+				WarningStyle, "!", "books with warnings", func(r models.Result) []error { return r.Warnings })...)
 		}
 	}
 
@@ -541,6 +531,40 @@ func (m ScanModel) viewDone() string {
 	return AppStyle.Width(m.width).Height(m.height).Render(
 		lipgloss.JoinVertical(lipgloss.Left, sections...),
 	)
+}
+
+// maxResultDetails bounds how many books a details section of the done
+// screen lists, to avoid overflowing it.
+const maxResultDetails = 10
+
+// renderResultDetails renders a titled list of books with, under each one,
+// the messages that problems returns for it. Past maxResultDetails books the
+// rest are counted in a final "... and N more <more>" line.
+func (m ScanModel) renderResultDetails(title string, results []models.Result, style lipgloss.Style,
+	icon, more string, problems func(models.Result) []error) []string {
+	lines := []string{"", TitleStyle.Render(title), ""}
+	for i, result := range results {
+		if i >= maxResultDetails {
+			remaining := len(results) - maxResultDetails
+			lines = append(lines, DimStyle.Render(fmt.Sprintf("  ... and %d more %s", remaining, more)))
+			break
+		}
+
+		bookName := "Unknown"
+		if result.Audiobook != nil && result.Audiobook.Path != "" {
+			bookName = filepath.Base(result.Audiobook.Path)
+		}
+		lines = append(lines, style.Render(fmt.Sprintf("  %s %s", icon, bookName)))
+
+		for _, err := range problems(result) {
+			msg := "Unknown error"
+			if err != nil {
+				msg = err.Error()
+			}
+			lines = append(lines, DimStyle.Render(fmt.Sprintf("    %s", truncate(msg, m.width-10))))
+		}
+	}
+	return lines
 }
 
 func (m ScanModel) viewHelp() string {
@@ -567,7 +591,7 @@ func (m ScanModel) viewHelp() string {
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	sections = append(sections, BoxStyle.Width(m.width-6).Render(content))
+	sections = append(sections, BoxStyle.Width(m.width-4).Render(content))
 
 	sections = append(sections, "")
 	sections = append(sections, Footer("?", "close help"))
@@ -579,11 +603,22 @@ func (m ScanModel) viewHelp() string {
 
 // Run starts the scan TUI as a standalone CLI sub-command
 func Run(sourcePath string, cfg *config.Config) error {
+	return runScan(sourcePath, cfg)
+}
+
+// runScan is Run with extra program options (tests supply the input). The
+// store it opens is closed, releasing the file lock, once the program has
+// exited.
+func runScan(sourcePath string, cfg *config.Config, opts ...tea.ProgramOption) error {
 	if cfg == nil {
 		cfg = config.DefaultConfig()
 	}
 
-	store, _ := cache.NewStore(config.CachePath()) // optional; nil on failure
-	_, err := newStandaloneProgram(NewScanModel(sourcePath, cfg, store)).Run()
+	store, notice := openCache(config.CachePath())
+	defer store.Close()
+
+	m := NewScanModel(sourcePath, cfg, store)
+	m.cacheNotice = notice
+	_, err := newStandaloneProgram(m, opts...).Run()
 	return err
 }

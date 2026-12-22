@@ -4,48 +4,43 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"audiosort/pkg/models"
 )
 
-var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
+// audibleRegionRegex accepts Audible marketplace TLDs such as "com", "fr",
+// "co.uk", "com.au" or "co.jp". Anything else would be spliced into the API
+// host name, so it is rejected.
+var audibleRegionRegex = regexp.MustCompile(`^[a-z]{2,3}(\.[a-z]{2,3})?$`)
 
 // Audible implements MetadataSource against the Audible catalog API. Unlike the
 // book-oriented sources it returns audiobook-specific fields — most importantly
 // narrators and series position — plus the ASIN.
 type Audible struct {
-	client *http.Client
-	region string // Audible TLD, e.g. "com", "fr", "de"
+	client  *http.Client
+	region  string // Audible TLD, e.g. "com", "fr", "de"
+	baseURL string // overrides the region-derived API root; set in tests
 }
 
 // NewAudible creates a new Audible metadata source for the given region TLD
-// (defaults to "com").
+// (defaults to "com", also used for an invalid region). A nil client selects
+// the package's shared client, which has a request timeout.
 func NewAudible(client *http.Client, region string) *Audible {
-	if client == nil {
-		client = &http.Client{}
-	}
-	if region == "" {
+	region = strings.ToLower(strings.TrimSpace(region))
+	if !audibleRegionRegex.MatchString(region) {
 		region = "com"
 	}
-	return &Audible{client: client, region: region}
+	return &Audible{client: clientOrDefault(client), region: region}
 }
 
 // Name returns the source identifier
 func (a *Audible) Name() string { return "audible" }
-
-// Priority returns the source priority (0 = highest: best for audiobooks)
-func (a *Audible) Priority() int { return 0 }
-
-// Supports checks if the source supports the given language
-func (a *Audible) Supports(lang string) bool { return true }
 
 // Search queries the Audible catalog for audiobook metadata.
 func (a *Audible) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
@@ -55,29 +50,22 @@ func (a *Audible) Search(ctx context.Context, query string) ([]models.BookMetada
 	params.Set("products_sort_by", "Relevance")
 	params.Set("response_groups", "contributors,product_desc,series,media,product_attrs")
 
-	apiURL := fmt.Sprintf("https://api.audible.%s/1.0/catalog/products?%s", a.region, params.Encode())
+	region := a.region
+	if region == "" {
+		region = "com"
+	}
+	base := orDefault(a.baseURL, "https://api.audible."+region)
+	apiURL := base + "/1.0/catalog/products?" + params.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	body, err := getBody(ctx, a.client, a.Name(), apiURL)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "AudioSort/1.0")
-
-	resp, err := a.client.Do(req)
+	books, err := parseAudibleResponse(body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: decode response: %w", a.Name(), err)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("audible API request failed with status %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	return parseAudibleResponse(body)
+	return books, nil
 }
 
 // audibleProduct mirrors the subset of the Audible catalog product we use.
@@ -91,6 +79,7 @@ type audibleProduct struct {
 	ReleaseDate   string            `json:"release_date"`
 	Language      string            `json:"language"`
 	Summary       string            `json:"merchandising_summary"`
+	PublisherDesc string            `json:"publisher_summary"`
 	ProductImages map[string]string `json:"product_images"`
 }
 
@@ -116,20 +105,23 @@ func parseAudibleResponse(body []byte) ([]models.BookMetadata, error) {
 	var books []models.BookMetadata
 	for _, p := range result.Products {
 		book := models.BookMetadata{
-			Title:       p.Title,
+			Title:       strings.TrimSpace(p.Title),
 			Authors:     names(p.Authors),
 			Narrators:   names(p.Narrators),
-			Publisher:   p.PublisherName,
+			Publisher:   strings.TrimSpace(p.PublisherName),
 			PublishYear: extractYear(p.ReleaseDate),
-			Language:    p.Language,
-			Summary:     stripHTML(p.Summary),
+			Language:    normalizeLanguage(p.Language),
+			Summary:     stripHTML(firstNonEmpty(p.Summary, p.PublisherDesc)),
 			CoverURL:    largestImage(p.ProductImages),
-			ASIN:        p.ASIN,
+			ASIN:        strings.TrimSpace(p.ASIN),
 			Source:      "audible",
 		}
-		if len(p.Series) > 0 {
-			book.Series = p.Series[0].Title
-			book.SeriesPosition = p.Series[0].Sequence
+		for _, s := range p.Series {
+			if title := strings.TrimSpace(s.Title); title != "" {
+				book.Series = title
+				book.SeriesPosition = strings.TrimSpace(s.Sequence)
+				break
+			}
 		}
 		books = append(books, book)
 	}
@@ -137,48 +129,33 @@ func parseAudibleResponse(body []byte) ([]models.BookMetadata, error) {
 }
 
 func names(list []audibleName) []string {
-	if len(list) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(list))
+	raw := make([]string, 0, len(list))
 	for _, n := range list {
-		if n.Name != "" {
-			out = append(out, n.Name)
-		}
+		raw = append(raw, n.Name)
 	}
-	return out
+	return cleanNames(raw)
 }
 
-// largestImage returns the image URL with the largest numeric size key.
+// largestImage returns the non-empty image URL with the largest numeric size
+// key, falling back to the first non-numeric key in sorted order.
 func largestImage(images map[string]string) string {
-	if len(images) == 0 {
-		return ""
-	}
-	sizes := make([]int, 0, len(images))
-	for k := range images {
+	best, bestSize := "", -1
+	var other []string
+	for k, v := range images {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
 		if n, err := strconv.Atoi(k); err == nil {
-			sizes = append(sizes, n)
+			if n > bestSize || (n == bestSize && v < best) {
+				best, bestSize = v, n
+			}
+			continue
 		}
+		other = append(other, k)
 	}
-	if len(sizes) == 0 {
-		// No numeric keys; return any value deterministically.
-		keys := make([]string, 0, len(images))
-		for k := range images {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		return images[keys[0]]
+	if best != "" || len(other) == 0 {
+		return best
 	}
-	sort.Ints(sizes)
-	return images[strconv.Itoa(sizes[len(sizes)-1])]
-}
-
-// stripHTML removes HTML tags and unescapes entities from a summary string.
-func stripHTML(s string) string {
-	if s == "" {
-		return ""
-	}
-	s = htmlTagRegex.ReplaceAllString(s, "")
-	s = html.UnescapeString(s)
-	return strings.TrimSpace(s)
+	return strings.TrimSpace(images[slices.Min(other)])
 }

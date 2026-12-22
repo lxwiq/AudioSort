@@ -6,21 +6,20 @@ import (
 	"strings"
 	"time"
 
-	"audiosort/internal/cache"
 	"audiosort/internal/config"
 	"audiosort/internal/core"
+	"audiosort/internal/metadata"
 	"audiosort/pkg/models"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // SearchModel is the model for the search TUI
 type SearchModel struct {
 	config *config.Config
-	cache  *cache.Store
 
 	// Input
 	input    textinput.Model
@@ -48,19 +47,20 @@ type searchResultsMsg struct {
 	err     error
 }
 
-// NewSearchModel creates a new search model with the given configuration,
-// shared cache handle (may be nil) and optional initial query.
-func NewSearchModel(cfg *config.Config, store *cache.Store, initialQuery string) SearchModel {
-	ti := textinput.New()
+// NewSearchModel creates a new search model with the given configuration and
+// optional initial query. Searching queries the sources directly and never
+// reads the metadata cache, so the view does not hold a cache handle (whose
+// bbolt file lock would only block other audiosort processes).
+func NewSearchModel(cfg *config.Config, initialQuery string) SearchModel {
+	ti := NewTextInput()
 	ti.Placeholder = "Enter book title, author, or ISBN..."
 	ti.Focus()
 	ti.CharLimit = 200
-	ti.Width = 50
+	ti.SetWidth(50)
 	ti.SetValue(initialQuery)
 
 	return SearchModel{
 		config:    cfg,
-		cache:     store,
 		input:     ti,
 		query:     initialQuery,
 		searching: initialQuery != "",
@@ -88,7 +88,7 @@ func (m SearchModel) Init() tea.Cmd {
 func (m SearchModel) SetSize(width, height int) subView {
 	m.width = width
 	m.height = height
-	m.input.Width = width - 10
+	m.input.SetWidth(width - 10)
 	return m
 }
 
@@ -97,7 +97,7 @@ func (m SearchModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "esc":
 			return m, func() tea.Msg { return backToMenuMsg{} }
@@ -150,6 +150,15 @@ func (m SearchModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 
+	case tea.PasteMsg:
+		// Bubble Tea v2 delivers pastes as their own message (v1 sent a KeyMsg
+		// with Paste set), so forward them to the query input explicitly.
+		if !m.searched && !m.searching {
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			cmds = append(cmds, cmd)
+		}
+
 	case spinner.TickMsg:
 		if m.searching {
 			var cmd tea.Cmd
@@ -160,12 +169,9 @@ func (m SearchModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	case searchResultsMsg:
 		m.searching = false
 		m.searched = true
-		if msg.err != nil {
-			m.err = msg.err
-		} else {
-			m.results = msg.results
-			m.cursor = 0
-		}
+		m.err = msg.err
+		m.results = msg.results
+		m.cursor = 0
 	}
 
 	return m, tea.Batch(cmds...)
@@ -200,7 +206,7 @@ func (m SearchModel) View() string {
 		}
 	} else {
 		// Input state
-		inputBox := InputFocusedStyle.Width(m.width - 6).Render(m.input.View())
+		inputBox := InputFocusedStyle.Width(m.width - 4).Render(m.input.View())
 		sections = append(sections, Section("Search Query", inputBox))
 		sections = append(sections, "")
 		sections = append(sections, DimStyle.Render("Press Enter to search"))
@@ -311,7 +317,7 @@ func (m SearchModel) renderBookDetails(book models.BookMetadata) string {
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return BoxStyle.Width(m.width - 6).Render(content)
+	return BoxStyle.Width(m.width - 4).Render(content)
 }
 
 // doSearch creates a command to search for metadata. It uses the same source
@@ -324,31 +330,44 @@ func (m SearchModel) doSearch(query string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		sources := core.MetadataSources(cfg)
-
-		var allResults []models.BookMetadata
-		var lastErr error
-		for _, source := range sources {
-			results, err := source.Search(ctx, query)
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			allResults = append(allResults, results...)
-		}
-
-		// Surface an error only when no source returned anything.
-		if len(allResults) == 0 && lastErr != nil {
-			return searchResultsMsg{err: lastErr}
-		}
-
-		// Limit results
-		if len(allResults) > 10 {
-			allResults = allResults[:10]
-		}
-
-		return searchResultsMsg{results: allResults}
+		results, err := searchSources(ctx, core.MetadataSources(cfg), query)
+		return searchResultsMsg{results: results, err: err}
 	}
+}
+
+// maxSearchResults is how many results the view lists (it does not scroll).
+const maxSearchResults = 10
+
+// searchSources queries every source and merges their results: the best of each
+// source first, then the second ones and so on, so that a source which could
+// fill the list alone does not hide the others. An error is returned only when
+// no source found anything.
+func searchSources(ctx context.Context, sources []metadata.MetadataSource, query string) ([]models.BookMetadata, error) {
+	var found [][]models.BookMetadata // by source
+	var lastErr error
+	longest := 0
+	for _, source := range sources {
+		books, err := source.Search(ctx, query)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		found = append(found, books)
+		longest = max(longest, len(books))
+	}
+	if longest == 0 {
+		return nil, lastErr
+	}
+
+	var merged []models.BookMetadata
+	for rank := range longest {
+		for _, books := range found {
+			if rank < len(books) {
+				merged = append(merged, books[rank])
+			}
+		}
+	}
+	return merged[:min(len(merged), maxSearchResults)], nil
 }
 
 // RunSearch runs the search TUI
@@ -357,7 +376,6 @@ func RunSearch(query string, cfg *config.Config) error {
 		cfg = config.DefaultConfig()
 	}
 
-	store, _ := cache.NewStore(config.CachePath()) // optional; nil on failure
-	_, err := newStandaloneProgram(NewSearchModel(cfg, store, query)).Run()
+	_, err := newStandaloneProgram(NewSearchModel(cfg, query)).Run()
 	return err
 }

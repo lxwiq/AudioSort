@@ -2,13 +2,11 @@ package models
 
 import (
 	"errors"
-	"fmt"
 	"time"
 )
 
 var (
 	ErrNoMetadataFound   = errors.New("no metadata found for query")
-	ErrSourceTimeout     = errors.New("metadata source timeout")
 	ErrInvalidPath       = errors.New("invalid audiobook path")
 	ErrDestinationExists = errors.New("destination already exists")
 )
@@ -16,11 +14,11 @@ var (
 type Result struct {
 	Audiobook *Audiobook
 	Error     error
-	Duration  time.Duration
-}
-
-func (r Result) Success() bool {
-	return r.Error == nil
+	// Warnings are non-fatal problems with a book that was otherwise
+	// processed, such as a metadata.opf or cover that could not be written:
+	// the book's audio files are in place, so it does not count as an error.
+	Warnings []error
+	Duration time.Duration
 }
 
 type Summary struct {
@@ -30,9 +28,9 @@ type Summary struct {
 	Errors    int
 	Duration  time.Duration
 	Failures  []Result
-}
 
-func (s Summary) String() string {
-	return fmt.Sprintf("[OK] %d processed | [-] %d skipped | [ERR] %d errors",
-		s.Processed, s.Skipped, s.Errors)
+	// Warnings is the number of warnings over all books, and Warned the
+	// results of the books that have some (see Result.Warnings).
+	Warnings int
+	Warned   []Result
 }

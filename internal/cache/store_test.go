@@ -98,37 +98,6 @@ func TestStore_MetadataUpdate(t *testing.T) {
 	}
 }
 
-func TestStore_ProcessedOperations(t *testing.T) {
-	tempDir := t.TempDir()
-	dbPath := filepath.Join(tempDir, "test.db")
-
-	store, err := NewStore(dbPath)
-	if err != nil {
-		t.Fatalf("NewStore() error = %v", err)
-	}
-	defer store.Close()
-
-	// Test IsProcessed on empty store
-	if store.IsProcessed("/path/to/book") {
-		t.Error("IsProcessed() should return false for unprocessed path")
-	}
-
-	// Mark as processed
-	if err := store.MarkProcessed("/source/path", "/dest/path", "abc123"); err != nil {
-		t.Fatalf("MarkProcessed() error = %v", err)
-	}
-
-	// Verify marked
-	if !store.IsProcessed("/source/path") {
-		t.Error("IsProcessed() should return true after MarkProcessed")
-	}
-
-	// Different path should not be marked
-	if store.IsProcessed("/other/path") {
-		t.Error("IsProcessed() should return false for different path")
-	}
-}
-
 func TestStore_MultipleQueries(t *testing.T) {
 	tempDir := t.TempDir()
 	dbPath := filepath.Join(tempDir, "test.db")
@@ -174,9 +143,6 @@ func TestStore_Persistence(t *testing.T) {
 	if err := store1.SetMetadata("persistent", metadata); err != nil {
 		t.Fatalf("SetMetadata() error = %v", err)
 	}
-	if err := store1.MarkProcessed("/persistent/source", "/persistent/dest", "hash"); err != nil {
-		t.Fatalf("MarkProcessed() error = %v", err)
-	}
 	store1.Close()
 
 	// Open new store and verify data persisted
@@ -192,10 +158,6 @@ func TestStore_Persistence(t *testing.T) {
 	}
 	if cached.Metadata.Title != "Persistent Book" {
 		t.Errorf("Metadata.Title = %q, want %q", cached.Metadata.Title, "Persistent Book")
-	}
-
-	if !store2.IsProcessed("/persistent/source") {
-		t.Error("IsProcessed() should return true for persisted data")
 	}
 }
 
@@ -217,25 +179,6 @@ func TestCachedBook_JSONSerialization(t *testing.T) {
 	}
 	if cached.FetchedAt.IsZero() {
 		t.Error("CachedBook.FetchedAt should not be zero")
-	}
-}
-
-func TestProcessedBook_JSONSerialization(t *testing.T) {
-	processed := ProcessedBook{
-		SourcePath:  "/source/path",
-		DestPath:    "/dest/path",
-		ProcessedAt: time.Now(),
-		Checksum:    "abc123",
-	}
-
-	if processed.SourcePath == "" {
-		t.Error("ProcessedBook.SourcePath should not be empty")
-	}
-	if processed.DestPath == "" {
-		t.Error("ProcessedBook.DestPath should not be empty")
-	}
-	if processed.Checksum == "" {
-		t.Error("ProcessedBook.Checksum should not be empty")
 	}
 }
 
@@ -270,18 +213,18 @@ func TestStore_ClearAndStats(t *testing.T) {
 		t.Fatalf("SetMetadata() error = %v", err)
 	}
 
-	if meta, _ := store.Stats(); meta != 2 {
-		t.Fatalf("expected 2 metadata entries before clear, got %d", meta)
+	if n := store.Count(); n != 2 {
+		t.Fatalf("expected 2 entries before clear, got %d", n)
 	}
 
 	// Clear must operate on the already-open handle (no second open / no lock
-	// conflict) and empty the buckets.
+	// conflict) and empty the cache.
 	if err := store.Clear(); err != nil {
 		t.Fatalf("Clear() error = %v", err)
 	}
 
-	if meta, processed := store.Stats(); meta != 0 || processed != 0 {
-		t.Fatalf("expected empty store after clear, got %d metadata, %d processed", meta, processed)
+	if n := store.Count(); n != 0 {
+		t.Fatalf("expected empty store after clear, got %d entries", n)
 	}
 
 	// The store must remain usable after clearing.

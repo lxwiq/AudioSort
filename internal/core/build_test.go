@@ -3,10 +3,17 @@ package core
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"audiosort/internal/config"
+	"audiosort/internal/output"
 	"audiosort/pkg/models"
 )
 
@@ -101,16 +108,185 @@ func TestAudibleRegionFromLanguage(t *testing.T) {
 	}
 }
 
+// roundTripFunc adapts a function to http.RoundTripper, to answer HTTP
+// requests without the network.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// BookInfo returns a work with several editions; the one in the configured
+// preferred_language (default "fr") must win, not always the English one.
+func TestMetadataSourcesBookInfoPrefersConfiguredLanguage(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := `[]`
+		switch r.URL.Path {
+		case "/search":
+			body = `[{"bookId": 1, "workId": 42}]`
+		case "/work/42":
+			body = `{"Title": "Dune", "Authors": [{"Name": "Frank Herbert"}], "Books": [
+				{"Language": "eng", "Publisher": "Ace", "Description": "A desert planet."},
+				{"Language": "fre", "Publisher": "Pocket", "Description": "Une planète désertique."}]}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
+	})}
+
+	tests := []struct {
+		lang, wantLanguage, wantPublisher string
+	}{
+		{config.DefaultConfig().PreferredLanguage, "fr", "Pocket"},
+		{"fr", "fr", "Pocket"},
+		{"fr_FR", "fr", "Pocket"},
+		{"French", "fr", "Pocket"},
+		{"en-GB", "en", "Ace"},
+		{"de", "en", "Ace"}, // no German edition: the API's order decides
+	}
+	for _, tt := range tests {
+		cfg := &config.Config{Sources: []string{"bookinfo"}, PreferredLanguage: tt.lang}
+		sources := metadataSources(cfg, client)
+		if len(sources) != 1 {
+			t.Fatalf("expected 1 source, got %d", len(sources))
+		}
+		results, err := sources[0].Search(context.Background(), "dune")
+		if err != nil || len(results) != 1 {
+			t.Fatalf("preferred_language %q: Search() = %v, %v; want one result", tt.lang, results, err)
+		}
+		if got := results[0]; got.Language != tt.wantLanguage || got.Publisher != tt.wantPublisher {
+			t.Errorf("preferred_language %q: picked the %q edition from %q, want %q from %q",
+				tt.lang, got.Language, got.Publisher, tt.wantLanguage, tt.wantPublisher)
+		}
+	}
+}
+
+// Config validation accepts "fr_FR" as well as "fr-FR" in any case, so the
+// marketplace mapping must too; a region-qualified tag falls back to its
+// language's marketplace unless the region has its own (en-GB, en-AU).
+func TestAudibleRegionNormalizesTags(t *testing.T) {
+	tests := []struct {
+		lang, want string
+	}{
+		{"fr", "fr"},
+		{"FR", "fr"},
+		{" fr ", "fr"},
+		{"fr-FR", "fr"},
+		{"fr_FR", "fr"},
+		{"FR_fr", "fr"},
+		{"fr_CA", "fr"},
+		{"French", "fr"},
+		{"de_DE", "de"},
+		{"de-AT", "de"},
+		{"es_ES", "es"},
+		{"it_IT", "it"},
+		{"ja_JP", "co.jp"},
+		{"JP", "co.jp"},
+		{"en_GB", "co.uk"},
+		{"EN-gb", "co.uk"},
+		{"uk", "co.uk"},
+		{"en_AU", "com.au"},
+		{"en", "com"},
+		{"en_US", "com"},
+		{"en_CA", "ca"},
+		{"en-IN", "in"},
+		{"pt_BR", "com.br"},
+		{"pt", "com.br"},
+		{"nl", "com"},
+		{"", "com"},
+	}
+	for _, tt := range tests {
+		if got := audibleRegion(tt.lang); got != tt.want {
+			t.Errorf("audibleRegion(%q) = %q, want %q", tt.lang, got, tt.want)
+		}
+	}
+}
+
 func TestBuildWritersFromOutputs(t *testing.T) {
-	if w := buildWriters(nil, "/dest"); w != nil {
+	if w := buildWriters(nil, "/dest", true); w != nil {
 		t.Fatalf("no outputs should yield no writers, got %d", len(w))
 	}
-	w := buildWriters([]string{"opf", "cover", "json"}, "/dest")
+	w := buildWriters([]string{"opf", "cover", "json"}, "/dest", true)
 	if len(w) != 3 {
 		t.Fatalf("expected 3 writers, got %d", len(w))
 	}
 	// Unknown output names are ignored.
-	if w := buildWriters([]string{"opf", "bogus"}, "/dest"); len(w) != 1 {
+	if w := buildWriters([]string{"opf", "bogus"}, "/dest", true); len(w) != 1 {
 		t.Fatalf("unknown outputs should be skipped, got %d writers", len(w))
+	}
+}
+
+func TestBuildWritersHonourSkipExisting(t *testing.T) {
+	for _, skip := range []bool{true, false} {
+		writers := buildWriters([]string{"opf", "cover", "json"}, "/dest", skip)
+		if len(writers) != 3 {
+			t.Fatalf("expected 3 writers, got %d", len(writers))
+		}
+		for _, w := range writers {
+			var got bool
+			switch w := w.(type) {
+			case *output.OPFWriter:
+				got = w.SkipExisting
+			case *output.CoverWriter:
+				got = w.SkipExisting
+			case *output.JSONWriter:
+				got = w.SkipExisting
+			default:
+				t.Fatalf("unexpected writer type %T", w)
+			}
+			if got != skip {
+				t.Errorf("skip_existing=%v: %T.SkipExisting = %v", skip, w, got)
+			}
+		}
+	}
+}
+
+// With skip_existing (the default) the user's own cover.jpg and metadata.opf,
+// copied along with the audio files, must survive the sidecar writers (and the
+// cover must not even be downloaded); with it off they are replaced.
+func TestBuildPipelineSidecarsHonourSkipExisting(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("\xff\xd8\xff\xe0 downloaded jpeg"))
+	}))
+	defer srv.Close()
+
+	for _, skip := range []bool{true, false} {
+		hits.Store(0)
+		src, dest := t.TempDir(), t.TempDir()
+		book := makeBook(t, filepath.Join(src, "book"), map[string]string{
+			"01.mp3":       "audio",
+			"cover.jpg":    "my own cover",
+			"metadata.opf": "my own opf",
+		}, "Title")
+		book.Metadata.CoverURL = srv.URL + "/cover.jpg"
+
+		cfg := config.DefaultConfig()
+		cfg.Outputs = []string{"opf", "cover"}
+		cfg.SkipExisting = skip
+		p := BuildPipeline(cfg, dest, nil, false)
+		summary := p.ProcessBooks(context.Background(), []models.Audiobook{*book}, nil)
+		if summary.Processed != 1 {
+			t.Fatalf("skip_existing=%v: summary = %+v, want 1 processed (failures: %v)", skip, *summary, summary.Failures)
+		}
+
+		dir := filepath.Join(dest, "Author", "Title")
+		assertContent(t, filepath.Join(dir, "01.mp3"), "audio")
+		cover := readTestFile(t, filepath.Join(dir, "cover.jpg"))
+		opf := readTestFile(t, filepath.Join(dir, "metadata.opf"))
+		if skip {
+			if cover != "my own cover" || opf != "my own opf" {
+				t.Errorf("skip_existing=true must keep the existing sidecars, got cover %q, opf %q", cover, opf)
+			}
+			if n := hits.Load(); n != 0 {
+				t.Errorf("skip_existing=true with an existing cover must not download it (%d requests)", n)
+			}
+		} else {
+			if cover == "my own cover" || !strings.Contains(opf, "<package") {
+				t.Errorf("skip_existing=false should replace the sidecars, got cover %q, opf %q", cover, opf)
+			}
+		}
 	}
 }

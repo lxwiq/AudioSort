@@ -6,8 +6,8 @@ import (
 
 	"audiosort/internal/config"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // fieldSpec is the single declarative description of an editable config field.
@@ -38,19 +38,6 @@ func configFields() []fieldSpec {
 			apply: func(c *config.Config, v any) {
 				if s, ok := v.([]string); ok {
 					c.Sources = s
-				}
-			},
-		},
-		{
-			label: "Output Format",
-			desc:  "Default output format preset",
-			value: func(c *config.Config) string { return c.OutputFormat },
-			modal: func(c *config.Config) EditModal {
-				return NewSelectModal("Output Format", "Edit Output Format", config.AvailableFormats, c.OutputFormat)
-			},
-			apply: func(c *config.Config, v any) {
-				if s, ok := v.(string); ok {
-					c.OutputFormat = s
 				}
 			},
 		},
@@ -141,6 +128,8 @@ func cloneConfig(c *config.Config) *config.Config {
 	cp := *c
 	cp.Sources = append([]string(nil), c.Sources...)
 	cp.Outputs = append([]string(nil), c.Outputs...)
+	cp.Acquire.FeedIndexers = append([]int(nil), c.Acquire.FeedIndexers...)
+	cp.Acquire.Exclude = append([]string(nil), c.Acquire.Exclude...)
 	return &cp
 }
 
@@ -214,7 +203,7 @@ func (m ConfigModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "esc":
 			return m, func() tea.Msg { return backToMenuMsg{} }
@@ -236,9 +225,7 @@ func (m ConfigModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 			m.save()
 
 		case "r":
-			m.working = config.DefaultConfig()
-			m.message = "Reset to defaults (press 's' to save)"
-			m.saved = false
+			m.reset()
 		}
 	}
 
@@ -282,7 +269,7 @@ func (m ConfigModel) View() string {
 			lipgloss.Center, lipgloss.Center,
 			m.modal.View(),
 			lipgloss.WithWhitespaceChars(" "),
-			lipgloss.WithWhitespaceForeground(lipgloss.Color("#1a1a1a")),
+			lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Foreground(lipgloss.Color("#1a1a1a"))),
 		)
 	}
 
@@ -328,7 +315,7 @@ func (m ConfigModel) renderConfigList() string {
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return BoxStyle.Width(m.width - 6).Render(content)
+	return BoxStyle.Width(m.width - 4).Render(content)
 }
 
 func (m *ConfigModel) openModal() tea.Cmd {
@@ -355,11 +342,20 @@ func (m *ConfigModel) applyModalResult(result EditModalResult) {
 
 // commit copies the validated working copy into the shared config so the rest
 // of the app sees the change through the same pointer. It does not persist to
-// disk (the Sources slice is copied so the two configs never alias).
+// disk. The two configs never alias: the slices are copied too.
 func (m *ConfigModel) commit() {
-	*m.config = *m.working
-	m.config.Sources = append([]string(nil), m.working.Sources...)
-	m.config.Outputs = append([]string(nil), m.working.Outputs...)
+	*m.config = *cloneConfig(m.working)
+}
+
+// reset puts every setting shown on this screen back to its default. The
+// acquire section is not shown, so it is kept: server addresses and excluded
+// books must not disappear behind the user's back.
+func (m *ConfigModel) reset() {
+	kept := cloneConfig(m.working).Acquire
+	m.working = config.DefaultConfig()
+	m.working.Acquire = kept
+	m.message = "Reset to defaults, acquire section kept (press 's' to save)"
+	m.saved = false
 }
 
 // save validates the working copy, commits it to the shared config and persists

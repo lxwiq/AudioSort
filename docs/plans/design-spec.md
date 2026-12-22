@@ -2,6 +2,15 @@
 
 This document provides the complete technical specification for implementing AudioSort in Go.
 
+> **Status (December 2026): historical, not maintained.** This is the plan the first Go version was written from. The
+> split into `cli`, `tui`, `core`, `metadata`, `output`, `cache`, `config` and `pkg/models` is still the one in use, but
+> the code listings, dependencies, data models, flags and settings below are out of date, and some planned parts were
+> never built (the BnF source, the `ui` command, `scan --dry-run` and `--force`). The acquisition half (`complete`,
+> `latest`, `queue`, `chapters`, `relay`) came later and is not covered.
+>
+> Read the [README](../../README.md), the [configuration reference](../configuration.md), the
+> [output files](../output-files.md) and the [matching rules](../matching.md) instead. The code has the last word.
+
 ## Project Structure
 
 ```

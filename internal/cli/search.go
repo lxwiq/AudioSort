@@ -1,22 +1,25 @@
 package cli
 
 import (
-	"audiosort/internal/config"
+	"strings"
+
 	"audiosort/internal/tui"
 
 	"github.com/spf13/cobra"
 )
 
 var searchCmd = &cobra.Command{
-	Use:   "search [query]",
+	Use:   "search [query...]",
 	Short: "Search for book metadata",
 	Long: `Search for audiobook metadata across multiple sources.
 
 This command launches an interactive TUI where you can:
 - Enter search queries
-- Browse results from Google Books, Open Library, etc.
-- View detailed book information`,
-	Args: cobra.MaximumNArgs(1),
+- Browse results from Audible, BookInfo, Google Books and Open Library
+- View detailed book information
+
+The query may be given as several words without quotes.`,
+	Args: cobra.ArbitraryArgs,
 	RunE: runSearch,
 }
 
@@ -25,17 +28,22 @@ func init() {
 }
 
 func runSearch(cmd *cobra.Command, args []string) error {
-	query := ""
-	if len(args) > 0 {
-		query = args[0]
-	}
+	query := searchQuery(args)
 
 	// Load config
-	cfg, err := loadConfig()
+	cfg, err := loadConfig(cmd.ErrOrStderr(), false)
 	if err != nil {
-		cfg = config.DefaultConfig()
+		return err
 	}
+	reportSettings(cmd.ErrOrStderr(), cfg)
+	prepareCache(cmd)
 
 	// Launch search TUI
 	return tui.RunSearch(query, cfg)
+}
+
+// searchQuery joins the words of an unquoted query (audiosort search harry
+// potter) into a single query string.
+func searchQuery(args []string) string {
+	return strings.TrimSpace(strings.Join(args, " "))
 }

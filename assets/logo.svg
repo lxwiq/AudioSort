@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="AudioSort">
+<defs><linearGradient id="disc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9B6BFF"/><stop offset="1" stop-color="#5B21B6"/></linearGradient></defs>
+<circle cx="256" cy="256" r="256" fill="#262338"/>
+<circle cx="256" cy="256" r="224" fill="url(#disc)"/>
+<path fill="none" stroke="#FFF" stroke-width="28" stroke-linecap="round" d="M106 300v-48a150 150 0 0 1 300 0v48"/>
+<path fill="#FFF" d="M104 262h4a26 26 0 0 1 26 26v56a26 26 0 0 1-26 26h-4a26 26 0 0 1-26-26v-56a26 26 0 0 1 26-26zM404 262h4a26 26 0 0 1 26 26v56a26 26 0 0 1-26 26h-4a26 26 0 0 1-26-26v-56a26 26 0 0 1 26-26z"/>
+<path fill="#FFF" d="M152 272v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM152 282h46v95a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+<path fill="#FFF" d="M206 234v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM206 244h46v133a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+<path fill="#FBBF24" d="M260 194v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM260 204h46v155a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+<path fill="#FFF" d="M314 254v-15a7 7 0 0 1 7-7h32a7 7 0 0 1 7 7v15zM314 264h46v113a7 7 0 0 1-7 7h-32a7 7 0 0 1-7-7z"/>
+</svg>

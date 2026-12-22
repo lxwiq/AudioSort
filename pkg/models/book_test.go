@@ -1,9 +1,6 @@
 package models
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
 func TestBookMetadata_PrimaryAuthor(t *testing.T) {
 	tests := []struct {
@@ -31,6 +28,21 @@ func TestBookMetadata_PrimaryAuthor(t *testing.T) {
 			authors:  nil,
 			expected: UnknownAuthor,
 		},
+		{
+			name:     "skips blank authors",
+			authors:  []string{"", "   ", "Real Author"},
+			expected: "Real Author",
+		},
+		{
+			name:     "returns UnknownAuthor when every author is blank",
+			authors:  []string{"", " \t"},
+			expected: UnknownAuthor,
+		},
+		{
+			name:     "trims surrounding whitespace",
+			authors:  []string{"  Padded Author\n"},
+			expected: "Padded Author",
+		},
 	}
 
 	for _, tt := range tests {
@@ -39,45 +51,6 @@ func TestBookMetadata_PrimaryAuthor(t *testing.T) {
 			got := book.PrimaryAuthor()
 			if got != tt.expected {
 				t.Errorf("PrimaryAuthor() = %q, want %q", got, tt.expected)
-			}
-		})
-	}
-}
-
-func TestBookMetadata_PrimaryNarrator(t *testing.T) {
-	tests := []struct {
-		name      string
-		narrators []string
-		expected  string
-	}{
-		{
-			name:      "returns first narrator when multiple narrators",
-			narrators: []string{"Narrator One", "Narrator Two"},
-			expected:  "Narrator One",
-		},
-		{
-			name:      "returns single narrator",
-			narrators: []string{"Solo Narrator"},
-			expected:  "Solo Narrator",
-		},
-		{
-			name:      "returns empty string when no narrators",
-			narrators: []string{},
-			expected:  "",
-		},
-		{
-			name:      "returns empty string when narrators is nil",
-			narrators: nil,
-			expected:  "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			book := BookMetadata{Narrators: tt.narrators}
-			got := book.PrimaryNarrator()
-			if got != tt.expected {
-				t.Errorf("PrimaryNarrator() = %q, want %q", got, tt.expected)
 			}
 		})
 	}
@@ -112,8 +85,8 @@ func TestAudiobook_Fields(t *testing.T) {
 	}
 
 	files := []AudioFile{
-		{Path: "/path/to/file1.mp3", Size: 1024, Duration: time.Minute * 5},
-		{Path: "/path/to/file2.mp3", Size: 2048, Duration: time.Minute * 10},
+		{Path: "/path/to/file1.mp3", Size: 1024},
+		{Path: "/path/to/file2.mp3", Size: 2048},
 	}
 
 	audiobook := Audiobook{
@@ -143,9 +116,8 @@ func TestAudiobook_Fields(t *testing.T) {
 
 func TestAudioFile_Fields(t *testing.T) {
 	file := AudioFile{
-		Path:     "/path/to/audio.mp3",
-		Size:     1048576, // 1MB
-		Duration: time.Hour + time.Minute*30,
+		Path: "/path/to/audio.mp3",
+		Size: 1048576, // 1MB
 	}
 
 	if file.Path != "/path/to/audio.mp3" {
@@ -154,11 +126,6 @@ func TestAudioFile_Fields(t *testing.T) {
 
 	if file.Size != 1048576 {
 		t.Errorf("Size = %d, want %d", file.Size, 1048576)
-	}
-
-	expectedDuration := time.Hour + time.Minute*30
-	if file.Duration != expectedDuration {
-		t.Errorf("Duration = %v, want %v", file.Duration, expectedDuration)
 	}
 }
 

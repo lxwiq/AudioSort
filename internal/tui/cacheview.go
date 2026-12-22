@@ -1,15 +1,42 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	"audiosort/internal/cache"
 	"audiosort/internal/config"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
+
+// openCache opens the metadata cache at path. The cache is optional: when it
+// cannot be opened the store is nil (callers then run without it) and notice
+// is a short explanation to show the user. The caller must Close the store
+// (a no-op when nil) once no screen uses it any more: bbolt holds an
+// exclusive file lock until then.
+func openCache(path string) (store *cache.Store, notice string) {
+	store, err := cache.NewStore(path)
+	if err != nil {
+		return nil, cacheNotice(err)
+	}
+	return store, ""
+}
+
+// cacheNotice explains, in one line, why the cache could not be opened.
+func cacheNotice(err error) string {
+	if errors.Is(err, cache.ErrLocked) {
+		return "Metadata cache unavailable: it is locked by another audiosort process. Continuing without it."
+	}
+	return "Metadata cache unavailable, continuing without it: " + err.Error()
+}
+
+// renderCacheNotice renders a cache notice as a warning wrapped to the frame.
+func renderCacheNotice(notice string, width int) string {
+	return WarningStyle.Width(max(width-4, 20)).Render("! " + notice)
+}
 
 // CacheModel is the model for the cache TUI
 type CacheModel struct {
@@ -17,9 +44,12 @@ type CacheModel struct {
 	cachePath string
 	cacheInfo cacheStats
 
-	// Entry counts (computed on load / refresh / clear, not per render)
-	metaCount      int
-	processedCount int
+	// notice explains why the cache could not be opened ("" when it is open).
+	notice string
+
+	// entries is the number of cached lookups (computed on load / refresh /
+	// clear, not per render)
+	entries int
 
 	// State
 	confirmClear bool
@@ -82,9 +112,7 @@ func getCacheStats(path string) cacheStats {
 // has to touch disk or open a bbolt transaction per frame.
 func (m CacheModel) refreshStats() CacheModel {
 	m.cacheInfo = getCacheStats(m.cachePath)
-	if m.store != nil {
-		m.metaCount, m.processedCount = m.store.Stats()
-	}
+	m.entries = m.store.Count()
 	return m
 }
 
@@ -116,7 +144,7 @@ func (m CacheModel) SetSize(width, height int) subView {
 // Update handles messages for the cache model
 func (m CacheModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if m.confirmClear {
 			// Handle confirmation dialog
 			switch msg.String() {
@@ -183,6 +211,9 @@ func (m CacheModel) View() string {
 
 	// Cache info
 	sections = append(sections, m.renderCacheInfo())
+	if m.notice != "" {
+		sections = append(sections, "", renderCacheNotice(m.notice, m.width))
+	}
 
 	// Confirmation dialog
 	if m.confirmClear {
@@ -228,13 +259,12 @@ func (m CacheModel) renderCacheInfo() string {
 		lines = append(lines, BoldStyle.Render("Size:     ")+TextStyle.Render(m.cacheInfo.sizeStr))
 		lines = append(lines, BoldStyle.Render("Modified: ")+TextStyle.Render(m.cacheInfo.modTime))
 		if m.store != nil {
-			lines = append(lines, BoldStyle.Render("Entries:  ")+TextStyle.Render(
-				fmt.Sprintf("%d metadata, %d processed", m.metaCount, m.processedCount)))
+			lines = append(lines, BoldStyle.Render("Entries:  ")+TextStyle.Render(fmt.Sprintf("%d", m.entries)))
 		}
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return BoxStyle.Width(m.width - 6).Render(content)
+	return BoxStyle.Width(m.width - 4).Render(content)
 }
 
 func (m CacheModel) renderConfirmDialog() string {
@@ -264,7 +294,7 @@ func (m CacheModel) renderConfirmDialog() string {
 
 	return BoxStyle.
 		BorderForeground(ColorWarning).
-		Width(m.width - 6).
+		Width(m.width - 4).
 		Align(lipgloss.Center).
 		Render(content)
 }
@@ -283,11 +313,22 @@ func (m CacheModel) doClearCache() tea.Cmd {
 
 // RunCache runs the cache TUI
 func RunCache(cachePath string) error {
+	return runCache(cachePath)
+}
+
+// runCache is RunCache with extra program options (tests supply the input).
+// The store it opens is closed, releasing the file lock, once the program
+// has exited.
+func runCache(cachePath string, opts ...tea.ProgramOption) error {
 	if cachePath == "" {
 		cachePath = config.CachePath()
 	}
 
-	store, _ := cache.NewStore(cachePath) // optional; nil on failure
-	_, err := newStandaloneProgram(NewCacheModel(store, cachePath)).Run()
+	store, notice := openCache(cachePath)
+	defer store.Close()
+
+	m := NewCacheModel(store, cachePath)
+	m.notice = notice
+	_, err := newStandaloneProgram(m, opts...).Run()
 	return err
 }

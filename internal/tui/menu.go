@@ -5,8 +5,8 @@ import (
 	"audiosort/internal/config"
 	"audiosort/internal/version"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // AppView represents the current view in the application
@@ -75,7 +75,7 @@ func (m MenuModel) SetSize(width, height int) subView {
 // Update handles menu input
 func (m MenuModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q":
 			return m, func() tea.Msg { return quitMsg{} }
@@ -90,7 +90,7 @@ func (m MenuModel) Update(msg tea.Msg) (subView, tea.Cmd) {
 				m.cursor++
 			}
 
-		case "enter", " ":
+		case "enter", "space":
 			action := m.items[m.cursor].title
 			return m, func() tea.Msg { return menuActionMsg{action: action} }
 
@@ -171,22 +171,56 @@ type MainAppModel struct {
 	menu   MenuModel
 	active subView // the focused non-menu sub-view (nil while on the menu)
 
-	// cache is the single bbolt handle, opened lazily and shared by every view
-	// (scan, cache). bbolt takes an exclusive file lock, so a second handle
-	// would dead-lock; reuse this one everywhere.
-	cache *cache.Store
+	// cache is the single bbolt handle shared by every view that uses it
+	// (scan, cache), opened on first use and closed once the program exits.
+	cache *sharedCache
 
 	width  int
 	height int
 }
 
-// ensureCache opens the shared cache handle on first use. The cache is optional,
-// so a failure leaves it nil.
-func (m MainAppModel) ensureCache() MainAppModel {
-	if m.cache == nil {
-		m.cache, _ = cache.NewStore(config.CachePath())
+// sharedCache is the application's single cache handle. bbolt takes an
+// exclusive file lock, so a second handle on the same file would fail: the
+// handle is opened at most once, and the model holds it by pointer so every
+// copy of the (value-type) root model shares it.
+type sharedCache struct {
+	path   string
+	opened bool // an open was attempted; a failed one is not retried
+	store  *cache.Store
+	notice string // why the cache is unavailable, if it is
+}
+
+// get returns the store (nil when the cache is unavailable) and the notice
+// to show about it, opening the cache on the first call. A nil sharedCache
+// has no cache.
+func (c *sharedCache) get() (*cache.Store, string) {
+	if c == nil {
+		return nil, ""
 	}
-	return m
+	if !c.opened {
+		c.opened = true
+		c.store, c.notice = openCache(c.path)
+	}
+	return c.store, c.notice
+}
+
+// close releases the store and its file lock. It must only be called once
+// no screen uses the store any more (when the program has exited).
+func (c *sharedCache) close() error {
+	if c == nil {
+		return nil
+	}
+	store := c.store
+	c.store = nil
+	return store.Close()
+}
+
+// cachePath is the file of the shared cache handle.
+func (m MainAppModel) cachePath() string {
+	if m.cache == nil {
+		return config.CachePath()
+	}
+	return m.cache.path
 }
 
 // NewMainAppModel creates a new main app model
@@ -199,6 +233,7 @@ func NewMainAppModel(cfg *config.Config) MainAppModel {
 		config: cfg,
 		view:   ViewMenu,
 		menu:   NewMenuModel(cfg),
+		cache:  &sharedCache{path: config.CachePath()},
 		width:  80,
 		height: 24,
 	}
@@ -223,7 +258,7 @@ func (m MainAppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		// ctrl+c always quits, regardless of the focused view.
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
@@ -242,8 +277,10 @@ func (m MainAppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case pathConfirmMsg:
 		if msg.confirmed {
-			m = m.ensureCache()
-			m.active = NewScanModel(msg.path, m.config, m.cache).SetSize(m.width, m.height)
+			store, notice := m.cache.get()
+			scan := NewScanModel(msg.path, m.config, store)
+			scan.cacheNotice = notice
+			m.active = scan.SetSize(m.width, m.height)
 			m.view = ViewScan
 			return m, m.active.Init()
 		}
@@ -275,8 +312,7 @@ func (m MainAppModel) handleMenuAction(action string) (tea.Model, tea.Cmd) {
 		return m, m.active.Init()
 
 	case "Search":
-		m = m.ensureCache()
-		m.active = NewSearchModel(m.config, m.cache, "").SetSize(m.width, m.height)
+		m.active = NewSearchModel(m.config, "").SetSize(m.width, m.height)
 		m.view = ViewSearch
 		return m, m.active.Init()
 
@@ -286,8 +322,10 @@ func (m MainAppModel) handleMenuAction(action string) (tea.Model, tea.Cmd) {
 		return m, m.active.Init()
 
 	case "Cache":
-		m = m.ensureCache()
-		m.active = NewCacheModel(m.cache, config.CachePath()).SetSize(m.width, m.height)
+		store, notice := m.cache.get()
+		cacheView := NewCacheModel(store, m.cachePath())
+		cacheView.notice = notice
+		m.active = cacheView.SetSize(m.width, m.height)
 		m.view = ViewCache
 		return m, m.active.Init()
 	}
@@ -295,12 +333,12 @@ func (m MainAppModel) handleMenuAction(action string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View renders the current view
-func (m MainAppModel) View() string {
+// View renders the current view as a full-screen (alt screen) tea.View.
+func (m MainAppModel) View() tea.View {
 	if m.view == ViewMenu || m.active == nil {
-		return m.menu.View()
+		return newView(m.menu.View(), m.height)
 	}
-	return m.active.View()
+	return newView(m.active.View(), m.height)
 }
 
 // Message types
@@ -319,6 +357,14 @@ func RunMenuWithAction(cfg *config.Config) error {
 		}
 	}
 
-	_, err := newProgram(NewMainAppModel(cfg)).Run()
+	return runMainApp(NewMainAppModel(cfg))
+}
+
+// runMainApp runs the application, then closes the cache handle its screens
+// shared, releasing the file lock. opts are extra program options (tests
+// supply the input).
+func runMainApp(m MainAppModel, opts ...tea.ProgramOption) error {
+	defer m.cache.close()
+	_, err := newProgram(m, opts...).Run()
 	return err
 }

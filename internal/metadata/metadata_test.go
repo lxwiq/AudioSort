@@ -12,22 +12,13 @@ import (
 
 // MockSource implements MetadataSource for testing
 type MockSource struct {
-	name     string
-	priority int
-	results  []models.BookMetadata
-	err      error
+	name    string
+	results []models.BookMetadata
+	err     error
 }
 
 func (m *MockSource) Name() string {
 	return m.name
-}
-
-func (m *MockSource) Priority() int {
-	return m.priority
-}
-
-func (m *MockSource) Supports(lang string) bool {
-	return true
 }
 
 func (m *MockSource) Search(ctx context.Context, query string) ([]models.BookMetadata, error) {
@@ -41,24 +32,6 @@ func TestGoogleBooks_Name(t *testing.T) {
 	gb := NewGoogleBooks(nil)
 	if gb.Name() != "googlebooks" {
 		t.Errorf("Name() = %q, want %q", gb.Name(), "googlebooks")
-	}
-}
-
-func TestGoogleBooks_Priority(t *testing.T) {
-	gb := NewGoogleBooks(nil)
-	if gb.Priority() != 1 {
-		t.Errorf("Priority() = %d, want 1", gb.Priority())
-	}
-}
-
-func TestGoogleBooks_Supports(t *testing.T) {
-	gb := NewGoogleBooks(nil)
-
-	languages := []string{"en", "fr", "de", "ja", "zh"}
-	for _, lang := range languages {
-		if !gb.Supports(lang) {
-			t.Errorf("Supports(%q) = false, want true", lang)
-		}
 	}
 }
 
@@ -128,15 +101,13 @@ func TestNewFetcher(t *testing.T) {
 func TestFetcher_Fetch_ReturnsFirstResult(t *testing.T) {
 	sources := []MetadataSource{
 		&MockSource{
-			name:     "source1",
-			priority: 1,
+			name: "source1",
 			results: []models.BookMetadata{
 				{Title: "Book from Source 1"},
 			},
 		},
 		&MockSource{
-			name:     "source2",
-			priority: 2,
+			name: "source2",
 			results: []models.BookMetadata{
 				{Title: "Book from Source 2"},
 			},

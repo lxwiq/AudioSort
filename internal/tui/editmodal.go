@@ -2,14 +2,11 @@ package tui
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // ModalMode defines the type of editor in the modal
@@ -19,7 +16,6 @@ const (
 	ModalText ModalMode = iota
 	ModalBool
 	ModalNumber
-	ModalSelect
 	ModalMultiSelect
 )
 
@@ -49,11 +45,6 @@ type EditModal struct {
 	numberMin   int
 	numberMax   int
 
-	// Select (single choice)
-	selectOptions []string
-	selectCursor  int
-	selectValue   string
-
 	// MultiSelect (multiple choices with ordering)
 	multiOptions  []string
 	multiSelected map[string]bool
@@ -67,11 +58,11 @@ type EditModal struct {
 
 // NewTextModal creates a modal for text input
 func NewTextModal(field, title, value string, isPath bool) EditModal {
-	ti := textinput.New()
+	ti := NewTextInput()
 	ti.SetValue(value)
 	ti.Focus()
 	ti.CharLimit = 256
-	ti.Width = 50
+	ti.SetWidth(50)
 
 	return EditModal{
 		mode:      ModalText,
@@ -110,29 +101,6 @@ func NewNumberModal(field, title string, value, min, max int) EditModal {
 		numberMax:   max,
 		width:       40,
 		height:      8,
-	}
-}
-
-// NewSelectModal creates a modal for single selection
-func NewSelectModal(field, title string, options []string, current string) EditModal {
-	cursor := 0
-	for i, opt := range options {
-		if opt == current {
-			cursor = i
-			break
-		}
-	}
-
-	return EditModal{
-		mode:          ModalSelect,
-		field:         field,
-		title:         title,
-		visible:       true,
-		selectOptions: options,
-		selectCursor:  cursor,
-		selectValue:   current,
-		width:         40,
-		height:        len(options) + 6,
 	}
 }
 
@@ -181,7 +149,7 @@ func (m EditModal) Update(msg tea.Msg) (EditModal, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "esc":
 			m.visible = false
@@ -208,8 +176,6 @@ func (m EditModal) Update(msg tea.Msg) (EditModal, tea.Cmd) {
 			return m.updateBool(msg)
 		case ModalNumber:
 			return m.updateNumber(msg)
-		case ModalSelect:
-			return m.updateSelect(msg)
 		case ModalMultiSelect:
 			return m.updateMultiSelect(msg)
 		}
@@ -233,19 +199,7 @@ func (m EditModal) getValue() any {
 		return m.boolValue
 	case ModalNumber:
 		// Clamp the typed buffer to [min, max] only at confirmation time.
-		v := m.numberValue
-		if v < m.numberMin {
-			v = m.numberMin
-		}
-		if v > m.numberMax {
-			v = m.numberMax
-		}
-		return v
-	case ModalSelect:
-		if len(m.selectOptions) == 0 || m.selectCursor < 0 || m.selectCursor >= len(m.selectOptions) {
-			return ""
-		}
-		return m.selectOptions[m.selectCursor]
+		return min(max(m.numberValue, m.numberMin), m.numberMax)
 	case ModalMultiSelect:
 		// Return only selected items in order
 		var result []string
@@ -259,12 +213,11 @@ func (m EditModal) getValue() any {
 	return nil
 }
 
-func (m EditModal) updateText(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateText(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "tab":
-		// Autocomplete for paths
 		if m.isPath {
-			m.autocomplete()
+			completeDir(&m.textInput)
 		}
 		return m, nil
 	}
@@ -274,37 +227,7 @@ func (m EditModal) updateText(msg tea.KeyMsg) (EditModal, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *EditModal) autocomplete() {
-	value := m.textInput.Value()
-	if value == "" {
-		return
-	}
-
-	value = expandHome(value)
-
-	dir := filepath.Dir(value)
-	prefix := filepath.Base(value)
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if strings.HasPrefix(name, prefix) {
-			completed := filepath.Join(dir, name)
-			m.textInput.SetValue(completed + string(filepath.Separator))
-			m.textInput.CursorEnd()
-			return
-		}
-	}
-}
-
-func (m EditModal) updateBool(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateBool(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "left", "right", "h", "l", "space":
 		m.boolValue = !m.boolValue
@@ -312,7 +235,7 @@ func (m EditModal) updateBool(msg tea.KeyMsg) (EditModal, tea.Cmd) {
 	return m, nil
 }
 
-func (m EditModal) updateNumber(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateNumber(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	switch msg.String() {
 	case "left", "h":
 		if m.numberValue > m.numberMin {
@@ -337,21 +260,7 @@ func (m EditModal) updateNumber(msg tea.KeyMsg) (EditModal, tea.Cmd) {
 	return m, nil
 }
 
-func (m EditModal) updateSelect(msg tea.KeyMsg) (EditModal, tea.Cmd) {
-	switch msg.String() {
-	case "up", "k":
-		if m.selectCursor > 0 {
-			m.selectCursor--
-		}
-	case "down", "j":
-		if m.selectCursor < len(m.selectOptions)-1 {
-			m.selectCursor++
-		}
-	}
-	return m, nil
-}
-
-func (m EditModal) updateMultiSelect(msg tea.KeyMsg) (EditModal, tea.Cmd) {
+func (m EditModal) updateMultiSelect(msg tea.KeyPressMsg) (EditModal, tea.Cmd) {
 	if len(m.multiOrder) == 0 {
 		return m, nil
 	}
@@ -401,8 +310,6 @@ func (m EditModal) View() string {
 		content = m.viewBool()
 	case ModalNumber:
 		content = m.viewNumber()
-	case ModalSelect:
-		content = m.viewSelect()
 	case ModalMultiSelect:
 		content = m.viewMultiSelect()
 	}
@@ -411,12 +318,13 @@ func (m EditModal) View() string {
 }
 
 func (m EditModal) renderModal(content string) string {
-	// Modal style with border
+	// Modal style with border. m.width is the inner (content + padding) width;
+	// lipgloss v2 Width includes the border, so add it back to keep the size.
 	modalStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(ColorPrimary).
-		Padding(1, 2).
-		Width(m.width)
+		Padding(1, 2)
+	modalStyle = modalStyle.Width(m.width + modalStyle.GetHorizontalBorderSize())
 
 	// Title
 	title := TitleStyle.Render(m.title)
@@ -428,7 +336,7 @@ func (m EditModal) renderModal(content string) string {
 }
 
 func (m EditModal) viewText() string {
-	input := InputFocusedStyle.Width(m.width - 8).Render(m.textInput.View())
+	input := InputFocusedStyle.Width(m.width - 6).Render(m.textInput.View())
 	help := DimStyle.Render("Tab: autocomplete  Enter: confirm  Esc: cancel")
 	return lipgloss.JoinVertical(lipgloss.Left, input, "", help)
 }
@@ -473,31 +381,6 @@ func (m EditModal) viewNumber() string {
 	help := DimStyle.Render("←/→: adjust  Enter: confirm  Esc: cancel")
 
 	return lipgloss.JoinVertical(lipgloss.Center, display, limits, "", help)
-}
-
-func (m EditModal) viewSelect() string {
-	var lines []string
-
-	for i, opt := range m.selectOptions {
-		prefix := "  "
-		style := ListItemStyle
-		suffix := ""
-
-		if i == m.selectCursor {
-			prefix = "> "
-			style = SelectedItemStyle
-		}
-		if opt == m.selectValue {
-			suffix = " " + SuccessStyle.Render(IconCheck)
-		}
-
-		lines = append(lines, style.Render(prefix+opt+suffix))
-	}
-
-	list := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	help := DimStyle.Render("↑/↓: select  Enter: confirm  Esc: cancel")
-
-	return lipgloss.JoinVertical(lipgloss.Left, list, "", help)
 }
 
 func (m EditModal) viewMultiSelect() string {
